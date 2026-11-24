@@ -129,6 +129,7 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.cancelSubscription))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runDeliveries()
+		go a.runRegistrations()
 	}
 	addr := os.Getenv("GOPAY_LISTEN")
 	if addr == "" {

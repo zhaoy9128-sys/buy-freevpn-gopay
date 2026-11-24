@@ -23,6 +23,12 @@ import (
 var currencyRE = regexp.MustCompile("^(usd|eur|cny|gbp|cad|aud|hkd|sgd)$")
 
 func enqueueDeliveries(ctx context.Context, tx *sql.Tx, o order) error {
+	if o.Source == "app" && o.Device != "" {
+		_, err := tx.ExecContext(ctx, "INSERT INTO device_accounts(device_id) SELECT $1 FROM orders WHERE id=$2 AND NOT test_mode ON CONFLICT DO NOTHING", o.Device, o.ID)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO deliveries(order_id,destination,status) SELECT id,'middleware',CASE WHEN test_mode THEN 'sandbox' ELSE 'queued' END FROM orders WHERE id=$1 ON CONFLICT DO NOTHING", o.ID); err != nil {
 		return err
 	}

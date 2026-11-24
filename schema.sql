@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS audit (
     action text NOT NULL,
     detail text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_accounts (
+    device_id text PRIMARY KEY,
+    status text NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS device_accounts_next
+    ON device_accounts(next_at) WHERE status IN ('queued','sending');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS test_mode boolean NOT NULL DEFAULT true;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS legacy_key_hash text NOT NULL DEFAULT '';
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS stripe_schedule text;
