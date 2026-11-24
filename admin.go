@@ -120,7 +120,8 @@ func boundedForm(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *app) saveProduct(w http.ResponseWriter, r *http.Request) {
-	if !boundedForm(w, r) {
+	imageData, imageMIME, ok := productForm(w, r)
+	if !ok {
 		return
 	}
 	v := r.PostForm
@@ -175,6 +176,14 @@ func (a *app) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if taken {
 		http.Error(w, "该 Slug 已被其他商品或旧链接占用，请换一个。", 409)
 		return
+	}
+	if len(imageData) > 0 {
+		key := imageKey(imageData)
+		if _, err = tx.ExecContext(ctx, "INSERT INTO product_images(key,mime,content) VALUES($1,$2,$3) ON CONFLICT(key) DO NOTHING", key, imageMIME, imageData); err != nil {
+			http.Error(w, "暂时无法保存图片。", 503)
+			return
+		}
+		image = a.base + "/media/products/" + key
 	}
 	if id == 0 {
 		_, err = tx.ExecContext(ctx, "INSERT INTO products(slug,name,image,currency,amount,one_time,active) VALUES($1,$2,$3,$4,$5,$6,$7)", slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")

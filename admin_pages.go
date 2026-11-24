@@ -17,7 +17,7 @@ type pagination struct {
 
 func adminView(raw string) string {
 	switch raw {
-	case "orders", "products", "subscriptions", "deliveries", "sites":
+	case "orders", "products", "subscriptions", "deliveries", "sites", "payments":
 		return raw
 	default:
 		return "overview"
@@ -31,6 +31,10 @@ func adminPageURL(prefix, view, query string, page, size int) string {
 }
 
 func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "payments" {
+		a.paymentSettingsPage(w, r)
+		return
+	}
 	ctx := r.Context()
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(query) > 254 {

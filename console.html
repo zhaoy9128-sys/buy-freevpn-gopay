@@ -5,8 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v2.css">
-  <script defer src="{{.Prefix}}/assets/console-v2.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v3.css">
+  <script defer src="{{.Prefix}}/assets/console-v3.js"></script>
 </head>
 {{end}}
 
@@ -57,6 +57,7 @@
         <a href="{{.Prefix}}/admin/?view=subscriptions" {{if eq .View "subscriptions"}}aria-current="page"{{end}}><span aria-hidden="true">↻</span>订阅</a>
         <a href="{{.Prefix}}/admin/?view=deliveries" {{if eq .View "deliveries"}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>同步记录</a>
         <a href="{{.Prefix}}/admin/?view=sites" {{if eq .View "sites"}}aria-current="page"{{end}}><span aria-hidden="true">◎</span>来源官网</a>
+        <a href="{{.Prefix}}/admin/?view=payments" {{if eq .View "payments"}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span>支付设置</a>
       </nav>
     </aside>
 
@@ -68,6 +69,26 @@
         </div>
       </header>
 
+      {{if eq .View "payments"}}
+<section class="panel" id="payments">
+ <div class="panel-heading"><div><h1>支付设置</h1><p>分别管理 Stripe 沙盒和正式环境。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
+ <div class="panel-body">
+ {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
+ <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
+ <p class="settings-help">切换只影响新订单。已有订单的支付回调和订阅续费继续按原环境处理。沙盒订单不会推送真实中台和官网；/go-pay/ 测试链接始终使用沙盒。</p>
+ {{range .StripeSettings}}
+ <form class="settings-card field-grid" method="post" action="{{$.Prefix}}/admin/payments" autocomplete="off">
+  <h2>{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2><input type="hidden" name="mode" value="{{.Mode}}"><input type="hidden" name="action" value="save">
+  <label>Secret Key<input type="password" name="secret_key" placeholder="{{.KeyMask}}" maxlength="512" autocomplete="new-password"><small>{{if eq .Mode "live"}}sk_live_{{else}}sk_test_{{end}} 开头；留空保留原密钥。</small></label>
+  <label>Webhook 签名密钥<input type="password" name="webhook_secret" placeholder="{{.WebhookMask}}" maxlength="512" autocomplete="new-password"><small>whsec_ 开头；在 Stripe 的 Webhook 端点中获取。留空保留原值。</small></label>
+  <label>Publishable Key（选填）<input name="publishable_key" value="{{.Publishable}}" maxlength="512" autocomplete="off"><small>当前使用 Stripe 托管结账，无需此项也能付款。</small></label>
+  <label>Webhook 通知地址<input value="{{.WebhookURL}}" readonly><small>两个环境分别在 Stripe 配置此地址及相应签名密钥。</small></label>
+  <p class="settings-help">监听：checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.async_payment_failed、checkout.session.expired、invoice.paid、customer.subscription.updated、customer.subscription.deleted。</p>
+  <button class="button" type="submit">保存{{if eq .Mode "live"}}正式{{else}}沙盒{{end}}密钥</button>
+ </form>{{end}}
+ </div>
+</section>
+{{end}}
       {{if eq .View "overview"}}
 <section class="overview" id="overview">
         <div class="section-heading">
@@ -108,12 +129,12 @@
         {{$p := .EditProduct}}
         <div class="panel-heading"><div><h2>{{if $p.ID}}编辑商品{{else}}新增商品{{end}}</h2><p>修改商品信息和订阅套餐。</p></div><a class="button" href="{{.Return}}">返回列表</a></div>
         <div class="panel-body">
-          <form class="field-grid product-editor" action="{{.Prefix}}/admin/product" method="post">
+          <form class="field-grid product-editor" action="{{.Prefix}}/admin/product" method="post" enctype="multipart/form-data">
             {{template "return-fields" .}}
             <input type="hidden" name="id" value="{{$p.ID}}">
             <label>商品 Slug<input name="slug" value="{{$p.Slug}}" pattern="[a-z0-9][a-z0-9-]{0,127}" maxlength="128" required><small>小写字母、数字和连字符。修改后旧链接仍可用，新 Slug 需与中台套餐对应。</small></label>
             <label>名称<input name="name" value="{{$p.Name}}" maxlength="190" required></label>
-            <label>Logo URL<input name="image" value="{{$p.Image}}" type="url" maxlength="512"></label>
+            <div class="featured-image"><span>特色图片</span>{{if $p.Image}}<img src="{{$p.Image}}" alt="当前商品特色图片" width="88" height="88">{{end}}<label>上传新图片<input name="featured_image" type="file" accept="image/png,image/jpeg"><small>PNG 或 JPEG，最大 2 MB。上传后点击「保存商品」生效。</small></label><label>图片链接<input name="image" value="{{$p.Image}}" type="url" maxlength="512"><small>也可填写 HTTPS 图片链接；如同时上传，以上传图片为准。清空链接并保存可移除图片。</small></label></div>
             <label>币种<input name="currency" value="{{$p.Currency}}" required></label>
             <label>价格（最小货币单位）<input name="amount" value="{{$p.Amount}}" type="number" min="1" max="99999999" required><small>USD 699 表示 6.99 美元。</small></label>
             <label class="checkbox"><input name="one_time" value="1" type="checkbox" {{if $p.OneTime}}checked{{end}}> 单次付款</label>

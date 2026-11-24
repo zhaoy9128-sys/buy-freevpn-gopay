@@ -28,7 +28,7 @@
 
     location / { proxy_pass http://127.0.0.1:18086; }
 
-    client_max_body_size 512k;
+    client_max_body_size 3m;
     access_log off;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
