@@ -120,8 +120,9 @@ mv -- "$backup/final-gopay-import.json.partial" "$backup/final-gopay-import.json
 mv -T -- "$site" "$archived"
 mv -T -- "$staged" "$site"
 test ! -e "$site/wp-config.php"
-fetch / > "$backup/live-home.html"
-grep -Fq 'Choose your plan' "$backup/live-home.html"
+home_redirect=$(curl -sS --max-time 5 --resolve buy.freevpn.fyi:443:127.0.0.1 \
+    -o /dev/null -w '%{http_code} %{redirect_url}' "$probe/")
+test "$home_redirect" = "303 $probe/admin/login"
 fetch '/checkout/?product=bbvpnbox-vip-month&source=web' > "$backup/live-checkout.html"
 grep -Fq 'BBVPNBox-VIP-Month' "$backup/live-checkout.html"
 if grep -Fq 'Stripe test mode' "$backup/live-checkout.html"; then

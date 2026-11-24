@@ -117,7 +117,6 @@ input[readonly] { background: #f5f7fa; color: var(--muted); }
   font-size: .84rem;
 }
 .login-submit { width: 100%; min-height: 44px; margin-top: 22px; }
-.login-back { display: inline-block; margin-top: 20px; font-size: .92rem; }
 .form-error { margin-bottom: 14px; border: 1px solid #ebc7c9; border-radius: 9px; padding: 9px 12px; background: #fff4f4; color: #8c2529; }
 
 .app-shell { display: grid; grid-template-columns: 226px minmax(0, 1fr); min-height: 100vh; }
@@ -136,7 +135,6 @@ input[readonly] { background: #f5f7fa; color: var(--muted); }
 .sidebar nav a { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 9px; color: #d8e6ee; white-space: nowrap; }
 .sidebar nav a span { width: 18px; text-align: center; font-size: 1.14rem; color: #a6d9ce; }
 .sidebar nav a[aria-current], .sidebar nav a:hover { background: #2a4758; color: #fff; text-decoration: none; }
-.sidebar-store { margin-top: auto; padding: 18px 12px 0; color: #d8e6ee; }
 .workspace { width: 100%; max-width: 1470px; padding: 0 clamp(16px, 3.5vw, 42px) 36px; }
 .workspace-bar, .section-heading, .panel-heading, .account, .site-row {
   display: flex;
@@ -208,7 +206,6 @@ details > summary { cursor: pointer; }
   .sidebar .console-brand { margin: 0 0 9px; }
   .sidebar nav { display: flex; overflow: auto; padding: 4px 0; }
   .sidebar nav a { padding: 7px 9px; gap: 5px; }
-  .sidebar-store { display: none; }
   .section-heading { align-items: flex-start; flex-wrap: wrap; }
   .metrics { gap: 8px; }
   .metric { min-height: 81px; padding: 10px; }

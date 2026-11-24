@@ -37,7 +37,6 @@
           </div>
           <button class="button primary login-submit" type="submit">登录</button>
         </form>
-        <a class="login-back" href="{{.Prefix}}/">← 返回商品目录</a>
       </div>
     </div>
   </main>
@@ -59,13 +58,12 @@
         <a href="#deliveries"><span aria-hidden="true">⇄</span>同步记录</a>
         <a href="#sites"><span aria-hidden="true">◎</span>来源官网</a>
       </nav>
-      <a class="sidebar-store" href="{{.Prefix}}/">打开商品目录 ↗</a>
     </aside>
 
     <main class="workspace">
       <header class="workspace-bar">
         <span>支付工作台</span>
-        <div class="account"><span class="avatar" aria-hidden="true">A</span><strong>admin</strong>
+        <div class="account"><span class="avatar" aria-hidden="true">A</span><strong>{{.AdminUser}}</strong>
           <form action="{{.Prefix}}/admin/logout" method="post"><button class="button quiet" type="submit">退出登录</button></form>
         </div>
       </header>

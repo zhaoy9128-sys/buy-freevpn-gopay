@@ -46,6 +46,7 @@ var consoleJS string
 
 type app struct {
 	db                                               *sql.DB
+	adminUser                                        string
 	base, prefix, adminHash, stripeKey, stripeSecret string
 	hc                                               *http.Client
 	tmpl                                             *template.Template
@@ -106,14 +107,21 @@ func main() {
 		db:           db,
 		base:         strings.TrimRight(os.Getenv("GOPAY_BASE"), "/"),
 		prefix:       strings.TrimRight(os.Getenv("GOPAY_PREFIX"), "/"),
-		adminHash:    os.Getenv("GOPAY_ADMIN_SHA256"),
+		adminUser:    strings.TrimSpace(os.Getenv("GOPAY_ADMIN_USER")),
+		adminHash:    os.Getenv("GOPAY_ADMIN_PASSWORD_HASH"),
 		stripeKey:    os.Getenv("GOPAY_STRIPE_KEY"),
 		stripeSecret: os.Getenv("GOPAY_STRIPE_WEBHOOK"),
 		hc:           &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		tmpl:         newTemplates(),
 	}
+	if a.adminUser == "" {
+		a.adminUser = "admin"
+	}
+	if a.adminHash == "" {
+		a.adminHash = os.Getenv("GOPAY_ADMIN_SHA256")
+	}
 	baseURL, err := url.Parse(a.base)
-	if err != nil || baseURL.Scheme != "https" || baseURL.Host == "" || baseURL.Path != "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" || len(a.adminHash) != 64 {
+	if err != nil || baseURL.Scheme != "https" || baseURL.Host == "" || baseURL.Path != "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" || len(a.adminUser) > 64 || !validAdminHash(a.adminHash) {
 		log.Fatal("invalid public origin or administrator configuration")
 	}
 	mux := http.NewServeMux()
@@ -122,7 +130,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.js", asset("application/javascript; charset=UTF-8", consoleJS))
-	mux.HandleFunc("GET "+a.prefix+"/{$}", a.catalog)
+	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.checkout)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
 	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.startPayment)
@@ -224,6 +232,9 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 	if name == "login" || name == "admin" {
 		w.Header().Set("Referrer-Policy", "same-origin")
 	}
+	if name == "admin" {
+		data["AdminUser"] = a.adminUser
+	}
 	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 	w.WriteHeader(status)
 	if err := a.tmpl.ExecuteTemplate(w, name, data); err != nil {
@@ -267,29 +278,6 @@ func normalOrigin(raw string) string {
 		return ""
 	}
 	return "https://" + strings.ToLower(u.Host)
-}
-
-func (a *app) catalog(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), "SELECT slug,name,image,currency,amount FROM products WHERE active ORDER BY id")
-	if err != nil {
-		http.Error(w, "Unable to load products", 503)
-		return
-	}
-	defer rows.Close()
-	products := []product{}
-	for rows.Next() {
-		var p product
-		if err = rows.Scan(&p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount); err != nil {
-			http.Error(w, "Unable to load products", 503)
-			return
-		}
-		products = append(products, p)
-	}
-	if rows.Err() != nil {
-		http.Error(w, "Unable to load products", 503)
-		return
-	}
-	a.page(w, "catalog", map[string]any{"Products": products})
 }
 
 func (a *app) checkout(w http.ResponseWriter, r *http.Request) {

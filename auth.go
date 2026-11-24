@@ -5,7 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const adminSessionCookie = "__Secure-buyvpn-admin"
@@ -16,15 +19,36 @@ func hashToken(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func validAdminHash(hash string) bool {
+	if strings.HasPrefix(hash, "$2") {
+		_, err := bcrypt.Cost([]byte(hash))
+		return err == nil
+	}
+	raw, err := hex.DecodeString(hash)
+	return err == nil && len(raw) == sha256.Size
+}
+
 func (a *app) validAdminCredentials(user, password string) bool {
-	matchingPassword := subtle.ConstantTimeCompare([]byte(hashToken(password)), []byte(a.adminHash))
-	return user == "admin" && matchingPassword == 1
+	matchingUser := subtle.ConstantTimeCompare([]byte(user), []byte(a.adminUser)) == 1
+	if strings.HasPrefix(a.adminHash, "$2") {
+		matchingPassword := bcrypt.CompareHashAndPassword([]byte(a.adminHash), []byte(password)) == nil
+		return matchingUser && matchingPassword
+	}
+	matchingPassword := subtle.ConstantTimeCompare([]byte(hashToken(password)), []byte(a.adminHash)) == 1
+	return matchingUser && matchingPassword
 }
 
 func (a *app) adminSessionHash(value string) string {
-	// Password rotation invalidates existing sessions. The prefix isolates the
-	// live and sandbox sessions even when they share a database.
-	return hashToken(a.adminHash + ":" + a.prefix + ":" + value)
+	// Preserve sessions for legacy configurations until their credentials change.
+	key := a.adminHash + ":" + a.prefix
+	if a.adminUser != "admin" {
+		key += ":" + a.adminUser
+	}
+	return hashToken(key + ":" + value)
+}
+
+func (a *app) adminHome(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, a.prefix+"/admin/login", http.StatusSeeOther)
 }
 
 func (a *app) adminSession(r *http.Request) (string, error) {
