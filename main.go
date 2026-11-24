@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
@@ -36,6 +35,15 @@ var css string
 //go:embed ui.js
 var js string
 
+//go:embed console.html
+var consoleHTML string
+
+//go:embed console.css
+var consoleCSS string
+
+//go:embed console.js
+var consoleJS string
+
 type app struct {
 	db                                               *sql.DB
 	base, prefix, adminHash, stripeKey, stripeSecret string
@@ -64,13 +72,14 @@ type order struct {
 	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
 	Interval                                                                            int
 	Renewal                                                                             bool
+	Legacy, TestMode                                                                    bool
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode)
 	return
 }
 
@@ -101,10 +110,7 @@ func main() {
 		stripeKey:    os.Getenv("GOPAY_STRIPE_KEY"),
 		stripeSecret: os.Getenv("GOPAY_STRIPE_WEBHOOK"),
 		hc:           &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		tmpl: template.Must(template.New("ui").Funcs(template.FuncMap{
-			"money": func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
-			"upper": strings.ToUpper,
-		}).Parse(ui)),
+		tmpl:         newTemplates(),
 	}
 	baseURL, err := url.Parse(a.base)
 	if err != nil || baseURL.Scheme != "https" || baseURL.Host == "" || baseURL.Path != "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" || len(a.adminHash) != 64 {
@@ -114,6 +120,8 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.health)
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.catalog)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.checkout)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
@@ -121,6 +129,9 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.receipt)
 	mux.HandleFunc("GET "+a.prefix+"/stripe/return", a.stripeReturn)
 	mux.HandleFunc("POST "+a.prefix+"/stripe/webhook", a.webhook)
+	mux.HandleFunc("GET "+a.prefix+"/admin/login", a.loginPage)
+	mux.HandleFunc("POST "+a.prefix+"/admin/login", a.login)
+	mux.HandleFunc("POST "+a.prefix+"/admin/logout", a.admin(a.logout))
 	mux.HandleFunc("GET "+a.prefix+"/admin/{$}", a.admin(a.dashboard))
 	mux.HandleFunc("POST "+a.prefix+"/admin/product", a.admin(a.saveProduct))
 	mux.HandleFunc("POST "+a.prefix+"/admin/plan", a.admin(a.savePlan))
@@ -138,6 +149,18 @@ func main() {
 	server := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 23 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Print("Go payment server listening on ", addr)
 	log.Fatal(server.ListenAndServe())
+}
+
+func newTemplates() *template.Template {
+	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
+		"money":       func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
+		"upper":       strings.ToUpper,
+		"statusLabel": adminStatusLabel,
+		"statusTone":  adminStatusTone,
+		"periodLabel": adminPeriodLabel,
+		"methodLabel": adminMethodLabel,
+	}).Parse(ui))
+	return template.Must(pages.Parse(consoleHTML))
 }
 
 func secureHeaders(next http.Handler) http.Handler {
@@ -191,10 +214,18 @@ func respond(w http.ResponseWriter, status int, value any) {
 }
 
 func (a *app) page(w http.ResponseWriter, name string, data map[string]any) {
+	a.pageStatus(w, http.StatusOK, name, data)
+}
+
+func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data map[string]any) {
 	data["Prefix"] = a.prefix
 	data["Ready"] = a.ready()
-	data["Sandbox"] = !strings.Contains(a.stripeKey, "_live_")
+	data["Sandbox"] = a.isSandbox()
+	if name == "login" || name == "admin" {
+		w.Header().Set("Referrer-Policy", "same-origin")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	w.WriteHeader(status)
 	if err := a.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		log.Print("render ", name, ": ", err)
 	}
@@ -331,21 +362,4 @@ func (a *app) ready() bool {
 
 func (a *app) isSandbox() bool {
 	return !strings.Contains(a.stripeKey, "_live_")
-}
-
-func (a *app) admin(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		sum := sha256.Sum256([]byte(pass))
-		if !ok || user != "admin" || subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(a.adminHash)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Go payments", charset="UTF-8"`)
-			http.Error(w, "Administrator login required", 401)
-			return
-		}
-		if r.Method == "POST" && r.Header.Get("Origin") != a.base {
-			http.Error(w, "Invalid request origin", 403)
-			return
-		}
-		next(w, r)
-	}
 }

@@ -136,11 +136,9 @@ PY
 )
 fetch "$image" >/dev/null
 code=$(curl -sS --max-time 5 --resolve buy.freevpn.fyi:443:127.0.0.1 -o /dev/null -w '%{http_code}' "$probe/admin/")
-test "$code" = 401
-printf 'user = "admin:%s"\n' "$(cat /etc/gopay-buy/admin-password)" | \
-    curl --config - -fsS --max-time 5 --resolve buy.freevpn.fyi:443:127.0.0.1 \
-        "$probe/admin/" > "$backup/live-admin.html"
-grep -Fq '支付管理' "$backup/live-admin.html"
+test "$code" = 303
+fetch /admin/login > "$backup/live-admin-login.html"
+grep -Fq '登录后台' "$backup/live-admin-login.html"
 code=$(curl -sS --max-time 5 --resolve buy.freevpn.fyi:443:127.0.0.1 -o /dev/null -w '%{http_code}' "$probe/wp-login.php")
 test "$code" = 404
 printf '%s\n' "$GOPAY_REVISION" > /opt/gopay-buy/revision

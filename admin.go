@@ -30,9 +30,103 @@ type websiteRow struct {
 	Configured       bool
 }
 
+type adminMetrics struct {
+	Products, Paid, Recurring, FollowUp int
+}
+
+func adminStatusLabel(status string) string {
+	switch status {
+	case "completed":
+		return "已付款"
+	case "active":
+		return "生效中"
+	case "pending":
+		return "待确认"
+	case "failed":
+		return "失败"
+	case "cancelled", "canceled":
+		return "已取消"
+	case "refunded":
+		return "已退款"
+	case "processing", "sending":
+		return "处理中"
+	case "queued":
+		return "待发送"
+	case "processed", "duplicate":
+		return "已送达"
+	case "on-hold", "past_due":
+		return "待处理"
+	case "trialing":
+		return "试用中"
+	case "scheduled_test":
+		return "沙盒已排期"
+	case "sandbox":
+		return "沙盒记录"
+	}
+	if strings.HasPrefix(status, "legacy:") {
+		return "历史 · " + adminStatusLabel(strings.TrimPrefix(status, "legacy:"))
+	}
+	return status
+}
+
+func adminStatusTone(status string) string {
+	switch strings.TrimPrefix(status, "legacy:") {
+	case "completed", "active", "processed", "duplicate":
+		return "green"
+	case "pending", "processing", "queued", "sending", "past_due", "on-hold":
+		return "amber"
+	case "failed":
+		return "red"
+	case "sandbox", "scheduled_test", "trialing":
+		return "violet"
+	default:
+		return "gray"
+	}
+}
+
+func adminPeriodLabel(period string) string {
+	switch period {
+	case "week":
+		return "周"
+	case "month":
+		return "月"
+	case "year":
+		return "年"
+	}
+	return period
+}
+
+func adminMethodLabel(method string) string {
+	switch method {
+	case "stripe":
+		return "Stripe"
+	case "stripe_alipay":
+		return "支付宝"
+	case "stripe_wechat_pay":
+		return "微信支付"
+	case "":
+		return "—"
+	}
+	return method
+}
+
 func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	data := map[string]any{}
+	var metrics adminMetrics
+	err := a.db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM products WHERE active),
+		       (SELECT count(*) FROM orders WHERE status='completed' AND NOT test_mode AND NOT legacy),
+		       (SELECT count(*) FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
+		        WHERE s.status IN ('active','trialing') AND NOT o.test_mode AND NOT o.legacy),
+		       (SELECT count(*) FROM deliveries d JOIN orders o ON o.id=d.order_id
+		        WHERE d.status='failed' AND NOT o.test_mode AND NOT o.legacy)`).
+		Scan(&metrics.Products, &metrics.Paid, &metrics.Recurring, &metrics.FollowUp)
+	if err != nil {
+		http.Error(w, "Dashboard unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	data["Metrics"] = metrics
 	products, err := a.db.QueryContext(ctx, "SELECT id,slug,name,image,currency,amount,one_time,active FROM products ORDER BY id")
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
@@ -277,7 +371,11 @@ func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, que
 		http.Error(w, "Change could not be saved", 400)
 		return
 	}
-	http.Redirect(w, r, a.prefix+"/admin/", 303)
+	section := map[string]string{
+		"save product": "products", "save plan": "products", "save website": "sites",
+		"retry delivery": "deliveries", "cancel subscription at period end": "subscriptions",
+	}[action]
+	http.Redirect(w, r, a.prefix+"/admin/#"+section, http.StatusSeeOther)
 }
 
 func importLegacy(db *sql.DB, input io.Reader) error {
