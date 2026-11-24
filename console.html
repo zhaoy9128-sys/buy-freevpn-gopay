@@ -5,8 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v1.css">
-  <script defer src="{{.Prefix}}/assets/console-v1.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v2.css">
+  <script defer src="{{.Prefix}}/assets/console-v2.js"></script>
 </head>
 {{end}}
 
@@ -51,12 +51,12 @@
     <aside class="sidebar">
       {{template "console-brand"}}
       <nav aria-label="后台导航">
-        <a href="#overview" aria-current="location"><span aria-hidden="true">▦</span>概览</a>
-        <a href="#orders"><span aria-hidden="true">≡</span>订单</a>
-        <a href="#products"><span aria-hidden="true">◇</span>商品与套餐</a>
-        <a href="#subscriptions"><span aria-hidden="true">↻</span>订阅</a>
-        <a href="#deliveries"><span aria-hidden="true">⇄</span>同步记录</a>
-        <a href="#sites"><span aria-hidden="true">◎</span>来源官网</a>
+        <a href="{{.Prefix}}/admin/?view=overview" {{if eq .View "overview"}}aria-current="page"{{end}}><span aria-hidden="true">▦</span>概览</a>
+        <a href="{{.Prefix}}/admin/?view=orders" {{if eq .View "orders"}}aria-current="page"{{end}}><span aria-hidden="true">≡</span>订单</a>
+        <a href="{{.Prefix}}/admin/?view=products" {{if eq .View "products"}}aria-current="page"{{end}}><span aria-hidden="true">◇</span>商品与套餐</a>
+        <a href="{{.Prefix}}/admin/?view=subscriptions" {{if eq .View "subscriptions"}}aria-current="page"{{end}}><span aria-hidden="true">↻</span>订阅</a>
+        <a href="{{.Prefix}}/admin/?view=deliveries" {{if eq .View "deliveries"}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>同步记录</a>
+        <a href="{{.Prefix}}/admin/?view=sites" {{if eq .View "sites"}}aria-current="page"{{end}}><span aria-hidden="true">◎</span>来源官网</a>
       </nav>
     </aside>
 
@@ -68,27 +68,26 @@
         </div>
       </header>
 
-      <section class="overview" id="overview">
+      {{if eq .View "overview"}}
+<section class="overview" id="overview">
         <div class="section-heading">
           <div><h1>支付概览</h1><p>查看商品、正式收款和订阅状态。</p></div>
           {{if not .Ready}}<span class="pill amber">Stripe 待配置</span>{{else if .Sandbox}}<span class="pill violet">Stripe 沙盒</span>{{else}}<span class="pill green">Stripe 正式环境</span>{{end}}
         </div>
         <div class="metrics">
-          <a class="metric" href="#products"><span>在售商品</span><strong>{{.Metrics.Products}}</strong></a>
-          <a class="metric" href="#orders"><span>正式已付款订单</span><strong>{{.Metrics.Paid}}</strong></a>
-          <a class="metric" href="#subscriptions"><span>正式生效订阅</span><strong>{{.Metrics.Recurring}}</strong></a>
-          <a class="metric" href="#deliveries"><span>正式同步失败</span><strong>{{.Metrics.FollowUp}}</strong></a>
+          <a class="metric" href="{{.Prefix}}/admin/?view=products"><span>在售商品</span><strong>{{.Metrics.Products}}</strong></a>
+          <a class="metric" href="{{.Prefix}}/admin/?view=orders"><span>正式已付款订单</span><strong>{{.Metrics.Paid}}</strong></a>
+          <a class="metric" href="{{.Prefix}}/admin/?view=subscriptions"><span>正式生效订阅</span><strong>{{.Metrics.Recurring}}</strong></a>
+          <a class="metric" href="{{.Prefix}}/admin/?view=deliveries"><span>正式同步失败</span><strong>{{.Metrics.FollowUp}}</strong></a>
         </div>
       </section>
+{{end}}
 
-      <section class="panel" id="orders">
+      {{if eq .View "orders"}}
+<section class="panel" id="orders">
         <div class="panel-heading">
           <div><h2>订单</h2><p>查看购买来源和支付状态。</p></div>
-          <form class="search" method="get" action="{{.Prefix}}/admin/#orders" role="search">
-            <input aria-label="搜索订单" name="q" value="{{.Query}}" placeholder="订单号、邮箱、商品或设备 ID">
-            <button class="button" type="submit">搜索</button>
-            {{if .Query}}<a class="button quiet" href="{{.Prefix}}/admin/#orders">清除</a>{{end}}
-          </form>
+{{template "list-search" .}}
         </div>
         <div class="table-scroll" tabindex="0" aria-label="订单列表">
           <table><thead><tr><th>订单</th><th>商品</th><th>客户</th><th>金额</th><th>支付方式</th><th>状态</th></tr></thead>
@@ -99,96 +98,142 @@
             <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td>
           </tr>{{else}}<tr><td class="empty" colspan="6">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
         </div>
-      </section>
+      {{template "pagination" .}}
+</section>
+{{end}}
 
-      <section class="panel" id="products">
-        <div class="panel-heading"><div><h2>商品与套餐</h2><p>管理商品和用于官网、App 的购买链接。</p></div></div>
+      {{if eq .View "products"}}
+<section class="panel" id="products">
+        {{if .Editor}}
+        {{$p := .EditProduct}}
+        <div class="panel-heading"><div><h2>{{if $p.ID}}编辑商品{{else}}新增商品{{end}}</h2><p>修改商品信息和订阅套餐。</p></div><a class="button" href="{{.Return}}">返回列表</a></div>
         <div class="panel-body">
-          <details class="add-product"><summary>＋ 新增商品</summary>{{template "product-form" .Prefix}}</details>
-          {{range .Products}}{{$p := .}}<details class="product-row">
-            <summary>
-              {{if .Image}}<img src="{{.Image}}" alt="" width="38" height="38" loading="lazy">{{end}}
-              <span class="product-title"><strong>{{.Name}}</strong><small>{{.Slug}}</small></span>
-              <span class="nowrap">{{upper .Currency}} {{money .Amount}}</span>
-              {{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}
-            </summary>
-            <form class="field-grid" action="{{$.Prefix}}/admin/product" method="post">
-              <label>商品 Slug<input name="slug" value="{{.Slug}}" readonly required></label>
-              <label>名称<input name="name" value="{{.Name}}" required></label>
-              <label>Logo URL<input name="image" value="{{.Image}}" type="url"></label>
-              <label>币种<input name="currency" value="{{.Currency}}" required></label>
-              <label>价格（最小货币单位）<input name="amount" value="{{.Amount}}" type="number" min="1" required></label>
-              <label class="checkbox"><input name="one_time" value="1" type="checkbox" {{if .OneTime}}checked{{end}}> 单次付款</label>
-              <label class="checkbox"><input name="active" value="1" type="checkbox" {{if .Active}}checked{{end}}> 上架</label>
-              <button class="button primary" type="submit">保存商品</button>
-            </form>
-            {{if and .OneTime .Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{.Slug}}&amp;source=web">官网单次付款 ↗</a><a href="{{$.Prefix}}/checkout/?product={{.Slug}}&amp;source=app">App 单次付款 ↗</a></p>{{end}}
-            {{range .Plans}}<p class="link-row"><strong>每 {{.Interval}} {{periodLabel .Period}} · {{upper $p.Currency}} {{money .Amount}}</strong><small>{{.Scheme}}</small>
-              {{if $p.Active}}<a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web&amp;subscribe=1&amp;scheme_id={{.Scheme}}">官网订阅 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app&amp;subscribe=1&amp;scheme_id={{.Scheme}}">App 订阅 ↗</a>{{end}}</p>{{end}}
+          <form class="field-grid product-editor" action="{{.Prefix}}/admin/product" method="post">
+            {{template "return-fields" .}}
+            <input type="hidden" name="id" value="{{$p.ID}}">
+            <label>商品 Slug<input name="slug" value="{{$p.Slug}}" pattern="[a-z0-9][a-z0-9-]{0,127}" maxlength="128" required><small>小写字母、数字和连字符。修改后旧链接仍可用，新 Slug 需与中台套餐对应。</small></label>
+            <label>名称<input name="name" value="{{$p.Name}}" maxlength="190" required></label>
+            <label>Logo URL<input name="image" value="{{$p.Image}}" type="url" maxlength="512"></label>
+            <label>币种<input name="currency" value="{{$p.Currency}}" required></label>
+            <label>价格（最小货币单位）<input name="amount" value="{{$p.Amount}}" type="number" min="1" max="99999999" required><small>USD 699 表示 6.99 美元。</small></label>
+            <label class="checkbox"><input name="one_time" value="1" type="checkbox" {{if $p.OneTime}}checked{{end}}> 单次付款</label>
+            <label class="checkbox"><input name="active" value="1" type="checkbox" {{if $p.Active}}checked{{end}}> 上架</label>
+            <button class="button primary" type="submit">保存商品</button>
+          </form>
+          {{if $p.ID}}
+            {{if and $p.OneTime $p.Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web">官网单次付款 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app">App 单次付款 ↗</a></p>{{end}}
+            <h3>订阅套餐</h3>
+            {{range $p.Plans}}
             <form class="field-grid plan-form" action="{{$.Prefix}}/admin/plan" method="post">
-              <input type="hidden" name="id" value="{{.ID}}">
-              <label>套餐 ID<input name="scheme" required></label>
-              <label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
-              <label>间隔（季度填 3 月）<input name="interval" type="number" min="1" value="1" required></label>
-              <label>价格（最小货币单位）<input name="amount" type="number" min="1" required></label>
-              <label class="checkbox"><input name="active" value="1" type="checkbox" checked> 启用</label>
-              <button class="button" type="submit">保存套餐</button>
+              {{template "return-fields" $}}<input name="id" type="hidden" value="{{$p.ID}}">
+              <label>套餐 ID<input name="scheme" value="{{.Scheme}}" readonly required></label>
+              <label>周期<select name="period"><option value="week" {{if eq .Period "week"}}selected{{end}}>周</option><option value="month" {{if eq .Period "month"}}selected{{end}}>月</option><option value="year" {{if eq .Period "year"}}selected{{end}}>年</option></select></label>
+              <label>间隔<input name="interval" type="number" min="1" value="{{.Interval}}" required></label>
+              <label>价格（最小货币单位）<input name="amount" type="number" min="1" value="{{.Amount}}" required></label>
+              <label class="checkbox"><input name="active" value="1" type="checkbox" {{if .Active}}checked{{end}}> 启用</label><button class="button" type="submit">保存套餐</button>
             </form>
-          </details>{{else}}<p class="empty">暂无商品。</p>{{end}}
+            {{if and $p.Active .Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web&amp;subscribe=1&amp;scheme_id={{.Scheme}}">官网订阅 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app&amp;subscribe=1&amp;scheme_id={{.Scheme}}">App 订阅 ↗</a></p>{{end}}
+            {{end}}
+            <details class="add-product"><summary>＋ 新增套餐</summary>
+            <form class="field-grid" action="{{.Prefix}}/admin/plan" method="post">
+              {{template "return-fields" .}}<input name="id" type="hidden" value="{{$p.ID}}">
+              <label>套餐 ID<input name="scheme" required></label><label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
+              <label>间隔（季度填 3 月）<input name="interval" type="number" min="1" value="1" required></label><label>价格（最小货币单位）<input name="amount" type="number" min="1" required></label>
+              <label class="checkbox"><input name="active" type="checkbox" value="1" checked>启用</label><button class="button" type="submit">新增套餐</button>
+            </form></details>
+          {{end}}
         </div>
+        {{else}}
+        <div class="panel-heading"><div><h2>商品与套餐</h2><p>选择商品进入编辑页。</p></div><a class="button primary" href="{{.Return}}&amp;edit=new">＋ 新增商品</a></div>
+        {{template "list-search" .}}
+        <div class="table-scroll"><table><thead><tr><th>商品</th><th>Slug</th><th>价格</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        {{range .Products}}<tr>
+          <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
+          <td>{{.Slug}}</td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
+          <td><a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></td>
+        </tr>{{else}}<tr><td class="empty" colspan="5">没有匹配的商品。</td></tr>{{end}}
+        </tbody></table></div>
+        {{template "pagination" .}}
+        {{end}}
       </section>
+{{end}}
 
-      <section class="panel" id="subscriptions">
+      {{if eq .View "subscriptions"}}
+<section class="panel" id="subscriptions">
         <div class="panel-heading"><div><h2>订阅</h2><p>查看下次扣款时间和续费状态。</p></div></div>
+{{template "list-search" .}}
+
         <div class="table-scroll" tabindex="0" aria-label="订阅列表">
           <table><thead><tr><th>订阅</th><th>首期订单</th><th>状态</th><th>下次扣款（北京时间）</th><th>操作</th></tr></thead>
           <tbody>{{range .Subscriptions}}<tr>
             <td><strong>#{{.ID}}</strong></td><td>{{if .OrderID}}#{{.OrderID}}{{else}}—{{end}}</td>
             <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td><td class="nowrap">{{.Next}}</td>
             <td>{{if .Legacy}}历史记录{{else if eq .Status "scheduled_test"}}—{{else if .CancelAtEnd}}期末取消{{else if or (eq .Status "active") (eq .Status "trialing") (eq .Status "past_due")}}
-              <form action="{{$.Prefix}}/admin/cancel" method="post"><input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">期末取消</button></form>{{else}}—{{end}}</td>
+              <form action="{{$.Prefix}}/admin/cancel" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">期末取消</button></form>{{else}}—{{end}}</td>
           </tr>{{else}}<tr><td class="empty" colspan="5">暂无订阅。</td></tr>{{end}}</tbody></table>
         </div>
-      </section>
+      {{template "pagination" .}}
+</section>
+{{end}}
 
-      <section class="panel" id="deliveries">
+      {{if eq .View "deliveries"}}
+<section class="panel" id="deliveries">
         <div class="panel-heading"><div><h2>同步记录</h2><p>查看中台和来源官网的通知回执。</p></div></div>
+{{template "list-search" .}}
+
         <div class="table-scroll" tabindex="0" aria-label="同步记录">
           <table><thead><tr><th>订单</th><th>目标</th><th>状态</th><th>尝试次数</th><th>回执</th><th>操作</th></tr></thead>
           <tbody>{{range .Deliveries}}<tr>
             <td><strong>#{{.ID}}</strong></td><td>{{if eq .Destination "middleware"}}中台 V3{{else}}来源官网{{end}}</td>
             <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td><td>{{.Attempts}}</td><td>{{if .Result}}{{.Result}}{{else}}—{{end}}</td>
-            <td>{{if and (not .Legacy) (eq .Status "failed")}}<form action="{{$.Prefix}}/admin/retry" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="destination" value="{{.Destination}}"><button class="button quiet" type="submit">重试</button></form>{{else}}—{{end}}</td>
+            <td>{{if and (not .Legacy) (eq .Status "failed")}}<form action="{{$.Prefix}}/admin/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="destination" value="{{.Destination}}"><button class="button quiet" type="submit">重试</button></form>{{else}}—{{end}}</td>
           </tr>{{else}}<tr><td class="empty" colspan="6">暂无同步记录。</td></tr>{{end}}</tbody></table>
         </div>
-      </section>
+      {{template "pagination" .}}
+</section>
+{{end}}
 
-      <section class="panel" id="sites">
+      {{if eq .View "sites"}}
+<section class="panel" id="sites">
         <div class="panel-heading"><div><h2>来源官网</h2><p>配置官网白名单、HTTPS 回调和 Bearer Token。</p></div></div>
+{{template "list-search" .}}
+
         <div class="panel-body">
           {{range .Websites}}<div class="site-row"><div><strong>{{.Origin}}</strong>{{if .Callback}}<small>{{.Callback}}</small>{{end}}</div>
-          {{if and .Configured .Callback}}<span class="pill green">回调已配置</span>{{else}}<span class="pill amber">回调待配置</span>{{end}}</div>{{else}}<p class="empty">暂无来源官网。</p>{{end}}
-          <form class="field-grid" action="{{.Prefix}}/admin/site" method="post">
-            <label>官网 Origin<input name="origin" type="url" placeholder="https://example.com" required></label>
-            <label>HTTPS 回调 URL<input name="callback" type="url"></label>
-            <label>Bearer Token<input type="password" name="token" autocomplete="off"></label>
+          {{if and .Configured .Callback}}<span class="pill green">回调已配置</span>{{else}}<span class="pill amber">回调待配置</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.Origin}}">编辑</a></div>{{else}}<p class="empty">暂无来源官网。</p>{{end}}
+          <form class="field-grid" action="{{.Prefix}}/admin/site" method="post">{{template "return-fields" .}}
+            <label>官网 Origin<input name="origin" type="url" value="{{if .EditSite}}{{.EditSite.Origin}}{{end}}" placeholder="https://example.com" {{if .EditSite}}readonly{{end}} required></label>
+            <label>HTTPS 回调 URL<input name="callback" type="url" value="{{if .EditSite}}{{.EditSite.Callback}}{{end}}"></label>
+            <label>Bearer Token<input type="password" name="token" autocomplete="off"><small>留空保留当前回调的 Token。</small></label>
             <button class="button primary" type="submit">保存官网</button>
           </form>
         </div>
-      </section>
+      {{template "pagination" .}}
+</section>
+{{end}}
     </main>
   </div>
 </body>
 </html>
 {{end}}
 
-{{define "product-form"}}
-<form class="field-grid" action="{{.}}/admin/product" method="post">
-  <label>商品 Slug<input name="slug" required></label><label>名称<input name="name" required></label>
-  <label>Logo URL<input name="image" type="url"></label><label>币种<input name="currency" value="usd" required></label>
-  <label>价格（最小货币单位）<input name="amount" type="number" min="1" required></label>
-  <label class="checkbox"><input name="one_time" value="1" type="checkbox" checked> 单次付款</label>
-  <label class="checkbox"><input name="active" value="1" type="checkbox" checked> 上架</label>
-  <button class="button primary" type="submit">保存商品</button>
+{{define "return-fields"}}<input type="hidden" name="return" value="{{.Return}}">{{end}}
+
+{{define "list-search"}}
+<form class="list-toolbar" method="get" action="{{.Prefix}}/admin/" role="search">
+  <input name="view" type="hidden" value="{{.View}}">
+  <input aria-label="搜索列表" name="q" value="{{.Query}}" placeholder="{{if eq .View "orders"}}订单号、邮箱、商品或设备 ID{{else if eq .View "products"}}商品名称或 Slug{{else if eq .View "subscriptions"}}订阅号、首期订单号或状态{{else if eq .View "deliveries"}}订单号、状态或目标{{else}}官网域名{{end}}">
+  <label>每页<select name="size" aria-label="每页条数"><option value="10" {{if eq .PageSize 10}}selected{{end}}>10 条</option><option value="20" {{if eq .PageSize 20}}selected{{end}}>20 条</option><option value="50" {{if eq .PageSize 50}}selected{{end}}>50 条</option></select></label>
+  <button class="button" type="submit">查询</button>
+  {{if .Query}}<a class="button quiet" href="{{.Prefix}}/admin/?view={{.View}}&amp;size={{.PageSize}}">清除</a>{{end}}
 </form>
+{{end}}
+
+{{define "pagination"}}
+<nav class="pagination" aria-label="列表分页">
+  <span>共 {{.Pager.Total}} 条 · 当前 {{.Pager.First}}–{{.Pager.Last}} 条</span>
+  <div>{{if .Pager.Previous}}<a class="button" rel="prev" href="{{.Pager.Previous}}">上一页</a>{{else}}<span class="button disabled" aria-disabled="true">上一页</span>{{end}}
+  <span>第 {{.Pager.Page}} / {{.Pager.Pages}} 页</span>
+  {{if .Pager.Next}}<a class="button" rel="next" href="{{.Pager.Next}}">下一页</a>{{else}}<span class="button disabled" aria-disabled="true">下一页</span>{{end}}</div>
+</nav>
 {{end}}

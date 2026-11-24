@@ -110,162 +110,6 @@ func adminMethodLabel(method string) string {
 	return method
 }
 
-func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	data := map[string]any{}
-	var metrics adminMetrics
-	err := a.db.QueryRowContext(ctx, `
-		SELECT (SELECT count(*) FROM products WHERE active),
-		       (SELECT count(*) FROM orders WHERE status='completed' AND NOT test_mode AND NOT legacy),
-		       (SELECT count(*) FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
-		        WHERE s.status IN ('active','trialing') AND NOT o.test_mode AND NOT o.legacy),
-		       (SELECT count(*) FROM deliveries d JOIN orders o ON o.id=d.order_id
-		        WHERE d.status='failed' AND NOT o.test_mode AND NOT o.legacy)`).
-		Scan(&metrics.Products, &metrics.Paid, &metrics.Recurring, &metrics.FollowUp)
-	if err != nil {
-		http.Error(w, "Dashboard unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	data["Metrics"] = metrics
-	products, err := a.db.QueryContext(ctx, "SELECT id,slug,name,image,currency,amount,one_time,active FROM products ORDER BY id")
-	if err != nil {
-		http.Error(w, "Database unavailable", 503)
-		return
-	}
-	var list []product
-	for products.Next() {
-		var p product
-		if err = products.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active); err != nil {
-			break
-		}
-		list = append(list, p)
-	}
-	if err == nil {
-		err = products.Err()
-	}
-	products.Close()
-	if err != nil {
-		http.Error(w, "Products unavailable", 503)
-		return
-	}
-	for i := range list {
-		rows, err := a.db.QueryContext(ctx, "SELECT scheme,period,interval_count,amount FROM plans WHERE product_id=$1 AND active ORDER BY scheme", list[i].ID)
-		if err != nil {
-			http.Error(w, "Plans unavailable", 503)
-			return
-		}
-		for rows.Next() {
-			var p plan
-			if err = rows.Scan(&p.Scheme, &p.Period, &p.Interval, &p.Amount); err != nil {
-				break
-			}
-			list[i].Plans = append(list[i].Plans, p)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-		if err != nil {
-			http.Error(w, "Plans unavailable", 503)
-			return
-		}
-	}
-	data["Products"] = list
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	data["Query"] = q
-	rows, err := a.db.QueryContext(ctx, "SELECT "+orderFields+" FROM orders WHERE $1='' OR id::text=$1 OR position(lower($1) in lower(email))>0 OR position(lower($1) in lower(product_slug))>0 OR device_id=$1 ORDER BY id DESC LIMIT 100", q)
-	if err != nil {
-		http.Error(w, "Orders unavailable", 503)
-		return
-	}
-	var orders []order
-	for rows.Next() {
-		o, e := scanOrder(rows)
-		if e != nil {
-			err = e
-			break
-		}
-		orders = append(orders, o)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		http.Error(w, "Orders unavailable", 503)
-		return
-	}
-	data["Orders"] = orders
-	rows, err = a.db.QueryContext(ctx, "SELECT id,coalesce(initial_order_id,0),status,coalesce(to_char(next_payment AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'),'—'),legacy,cancel_at_period_end FROM subscriptions ORDER BY id DESC LIMIT 100")
-	if err != nil {
-		http.Error(w, "Subscriptions unavailable", 503)
-		return
-	}
-	var subscriptions []subscriptionRow
-	for rows.Next() {
-		var s subscriptionRow
-		if err = rows.Scan(&s.ID, &s.OrderID, &s.Status, &s.Next, &s.Legacy, &s.CancelAtEnd); err != nil {
-			break
-		}
-		subscriptions = append(subscriptions, s)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		http.Error(w, "Subscriptions unavailable", 503)
-		return
-	}
-	data["Subscriptions"] = subscriptions
-	rows, err = a.db.QueryContext(ctx, "SELECT d.order_id,d.destination,d.status,d.attempts,d.last_result,o.legacy FROM deliveries d JOIN orders o ON o.id=d.order_id ORDER BY d.order_id DESC,d.destination LIMIT 100")
-	if err != nil {
-		http.Error(w, "Deliveries unavailable", 503)
-		return
-	}
-	var deliveries []deliveryRow
-	for rows.Next() {
-		var d deliveryRow
-		if err = rows.Scan(&d.ID, &d.Destination, &d.Status, &d.Attempts, &d.Result, &d.Legacy); err != nil {
-			break
-		}
-		deliveries = append(deliveries, d)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		http.Error(w, "Deliveries unavailable", 503)
-		return
-	}
-	data["Deliveries"] = deliveries
-	rows, err = a.db.QueryContext(ctx, "SELECT origin,callback,token<>'' FROM websites ORDER BY origin")
-	if err != nil {
-		http.Error(w, "Websites unavailable", 503)
-		return
-	}
-	var sites []websiteRow
-	for rows.Next() {
-		var s websiteRow
-		if err = rows.Scan(&s.Origin, &s.Callback, &s.Configured); err != nil {
-			break
-		}
-		sites = append(sites, s)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		http.Error(w, "Websites unavailable", 503)
-		return
-	}
-	data["Websites"] = sites
-	data["Base"] = a.base
-	a.page(w, "admin", data)
-}
-
 func boundedForm(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	if r.ParseForm() != nil {
@@ -286,7 +130,77 @@ func (a *app) saveProduct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid product data", 400)
 		return
 	}
-	a.mutate(w, r, "save product", slug, "INSERT INTO products(slug,name,image,currency,amount,one_time,active) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(slug) DO UPDATE SET name=EXCLUDED.name,image=EXCLUDED.image,currency=EXCLUDED.currency,amount=EXCLUDED.amount,one_time=EXCLUDED.one_time,active=EXCLUDED.active", slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")
+	id := int64(0)
+	if v.Get("id") != "" {
+		id, err = strconv.ParseInt(v.Get("id"), 10, 64)
+		if err != nil || id < 0 {
+			http.Error(w, "商品 ID 无效。", 400)
+			return
+		}
+	}
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		http.Error(w, "暂时无法保存商品。", 503)
+		return
+	}
+	defer tx.Rollback()
+	// Serialize slug ownership changes across admin requests. Payments only read
+	// this registry and do not acquire this lock.
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(745021985)"); err != nil {
+		http.Error(w, "暂时无法保存商品。", 503)
+		return
+	}
+	oldSlug := ""
+	if id > 0 {
+		err = tx.QueryRowContext(ctx, "SELECT slug FROM products WHERE id=$1 FOR UPDATE", id).Scan(&oldSlug)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "暂时无法保存商品。", 503)
+			return
+		}
+	}
+	var taken bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM products WHERE slug=$1 AND id<>$2
+		UNION ALL SELECT 1 FROM product_slug_aliases WHERE slug=$1 AND product_id<>$2
+	)`, slug, id).Scan(&taken)
+	if err != nil {
+		http.Error(w, "暂时无法校验 Slug。", 503)
+		return
+	}
+	if taken {
+		http.Error(w, "该 Slug 已被其他商品或旧链接占用，请换一个。", 409)
+		return
+	}
+	if id == 0 {
+		_, err = tx.ExecContext(ctx, "INSERT INTO products(slug,name,image,currency,amount,one_time,active) VALUES($1,$2,$3,$4,$5,$6,$7)", slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")
+	} else {
+		if oldSlug != slug {
+			_, err = tx.ExecContext(ctx, "INSERT INTO product_slug_aliases(slug,product_id) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING", oldSlug, id)
+			if err == nil {
+				_, err = tx.ExecContext(ctx, "DELETE FROM product_slug_aliases WHERE slug=$1 AND product_id=$2", slug, id)
+			}
+		}
+		if err == nil {
+			_, err = tx.ExecContext(ctx, "UPDATE products SET slug=$2,name=$3,image=$4,currency=$5,amount=$6,one_time=$7,active=$8 WHERE id=$1", id, slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")
+		}
+	}
+	if err == nil {
+		_, err = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES('save product',$1)", strconv.FormatInt(id, 10)+": "+oldSlug+" -> "+slug)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		log.Print("save product: ", err)
+		http.Error(w, "暂时无法保存商品。", 503)
+		return
+	}
+	http.Redirect(w, r, a.adminReturn(r, "products"), http.StatusSeeOther)
 }
 
 func (a *app) savePlan(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +289,15 @@ func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, que
 		"save product": "products", "save plan": "products", "save website": "sites",
 		"retry delivery": "deliveries", "cancel subscription at period end": "subscriptions",
 	}[action]
-	http.Redirect(w, r, a.prefix+"/admin/#"+section, http.StatusSeeOther)
+	if action == "save plan" {
+		target, _ := url.Parse(a.adminReturn(r, "products"))
+		q := target.Query()
+		q.Set("edit", r.PostForm.Get("id"))
+		target.RawQuery = q.Encode()
+		http.Redirect(w, r, target.String(), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, a.adminReturn(r, section), http.StatusSeeOther)
 }
 
 func importLegacy(db *sql.DB, input io.Reader) error {

@@ -61,6 +61,7 @@ type product struct {
 }
 
 type plan struct {
+	Active         bool
 	Scheme, Period string
 	Interval       int
 	Amount         int64
@@ -128,8 +129,8 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.health)
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
-	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.css", asset("text/css; charset=UTF-8", consoleCSS))
-	mux.HandleFunc("GET "+a.prefix+"/assets/console-v1.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v2.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v2.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.checkout)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
@@ -244,7 +245,7 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 
 func (a *app) getProduct(ctx context.Context, slug string) (product, error) {
 	var p product
-	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE p.slug=$1 AND p.active ORDER BY s.scheme", slug)
+	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE (p.slug=$1 OR p.id=(SELECT product_id FROM product_slug_aliases WHERE slug=$1)) AND p.active ORDER BY s.scheme", slug)
 	if err != nil {
 		return p, err
 	}

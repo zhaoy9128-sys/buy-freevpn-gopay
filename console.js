@@ -8,16 +8,3 @@ if (passwordToggle) {
     passwordToggle.textContent = show ? '隐藏密码' : '显示密码';
   });
 }
-
-const navLinks = document.querySelectorAll('.sidebar nav a');
-if (navLinks.length) {
-  function selectSection() {
-    const section = location.hash || '#overview';
-    for (const link of navLinks) {
-      if (link.hash === section) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
-    }
-  }
-  addEventListener('hashchange', selectSection);
-  selectSection();
-}

@@ -17,6 +17,11 @@ CREATE TABLE IF NOT EXISTS plans (
     active boolean NOT NULL DEFAULT true,
     PRIMARY KEY (product_id, scheme)
 );
+CREATE TABLE IF NOT EXISTS product_slug_aliases (
+    slug text PRIMARY KEY,
+    product_id bigint NOT NULL REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS product_slug_aliases_product ON product_slug_aliases(product_id);
 CREATE TABLE IF NOT EXISTS websites (
     origin text PRIMARY KEY,
     callback text NOT NULL DEFAULT '',

@@ -169,7 +169,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Order unavailable", 503)
 		return
 	}
-	if saved.Slug != o.Slug || saved.Scheme != o.Scheme || saved.Source != o.Source || saved.Email != o.Email || saved.Device != o.Device || saved.UserID != o.UserID || saved.Origin != o.Origin || saved.ExternalID != o.ExternalID {
+	if saved.ProductID != o.ProductID || saved.Scheme != o.Scheme || saved.Source != o.Source || saved.Email != o.Email || saved.Device != o.Device || saved.UserID != o.UserID || saved.Origin != o.Origin || saved.ExternalID != o.ExternalID {
 		http.Error(w, "Open a new checkout when changing your purchase", 409)
 		return
 	}
