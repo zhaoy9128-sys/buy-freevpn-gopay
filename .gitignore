@@ -1,0 +1,11 @@
+/gopay-linux-*
+/gopay.exe
+*.pem
+*.key
+*.env
+.env*
+*.sql.gz
+*.tar.gz
+*-import.json
+*.partial
+/secrets/

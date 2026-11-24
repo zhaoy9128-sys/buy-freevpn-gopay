@@ -1,0 +1,500 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type stripeSession struct {
+	ID            string
+	URL           string
+	Mode          string
+	PaymentStatus string `json:"payment_status"`
+	PaymentIntent string `json:"payment_intent"`
+	Subscription  string
+	Currency      string
+	AmountTotal   int64 `json:"amount_total"`
+	Metadata      map[string]string
+	LiveMode      bool
+}
+
+type stripeInvoice struct {
+	ID                  string
+	Subscription        string
+	Customer            string
+	Currency            string
+	Status              string
+	BillingReason       string `json:"billing_reason"`
+	AmountPaid          int64  `json:"amount_paid"`
+	PaymentIntent       string `json:"payment_intent"`
+	SubscriptionDetails struct {
+		Metadata map[string]string
+	} `json:"subscription_details"`
+}
+
+type stripeSubscription struct {
+	ID                string
+	Status            string
+	Customer          string
+	CurrentPeriodEnd  int64 `json:"current_period_end"`
+	CancelAtPeriodEnd bool  `json:"cancel_at_period_end"`
+}
+
+func (a *app) stripe(ctx context.Context, method, path string, form url.Values, idem string, dest any) error {
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.stripe.com/v1/"+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(a.stripeKey, "")
+	req.Header.Set("Stripe-Version", "2024-06-20")
+	if method == "POST" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if idem != "" {
+		req.Header.Set("Idempotency-Key", idem)
+	}
+	resp, err := a.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("stripe HTTP %d (request %s)", resp.StatusCode, resp.Header.Get("Request-Id"))
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dest)
+}
+
+func (a *app) websiteExists(ctx context.Context, origin string) bool {
+	if origin == "" {
+		return true
+	}
+	var exists bool
+	return a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM websites WHERE origin=$1)", origin).Scan(&exists) == nil && exists
+}
+
+func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
+	if !a.ready() {
+		http.Error(w, "Payments are being configured", 503)
+		return
+	}
+	if r.Header.Get("Origin") != a.base {
+		http.Error(w, "Invalid request origin", 403)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if r.ParseForm() != nil {
+		http.Error(w, "Invalid purchase", 400)
+		return
+	}
+	v := r.PostForm
+	p, err := a.getProduct(r.Context(), v.Get("product"))
+	if err != nil {
+		http.Error(w, "Product unavailable", 404)
+		return
+	}
+	key, source := v.Get("key"), v.Get("source")
+	if !keyRE.MatchString(key) || (source != "web" && source != "app") {
+		http.Error(w, "Invalid checkout", 400)
+		return
+	}
+	o := order{Key: key, ProductID: p.ID, Slug: p.Slug, Name: p.Name, Image: p.Image, Currency: p.Currency, Amount: p.Amount, Source: source, Email: cleanEmail(v.Get("email"))}
+	if source == "app" {
+		o.Device = strings.ToLower(v.Get("device_id"))
+		if o.Device == "" {
+			sum := sha256.Sum256([]byte(key))
+			id := hex.EncodeToString(sum[:16])
+			o.Device = id[:8] + "-" + id[8:12] + "-4" + id[13:16] + "-8" + id[17:20] + "-" + id[20:32]
+		}
+		if !deviceRE.MatchString(o.Device) {
+			http.Error(w, "Invalid device ID", 400)
+			return
+		}
+	} else {
+		o.UserID, o.ExternalID = v.Get("userid"), v.Get("checkout_id")
+		if (o.UserID != "" && (!idRE.MatchString(o.UserID) || o.UserID == "0")) || (o.ExternalID != "" && !idRE.MatchString(o.ExternalID)) {
+			http.Error(w, "Invalid website buyer reference", 400)
+			return
+		}
+		o.Origin = normalOrigin(v.Get("return_origin"))
+		if (v.Get("return_origin") != "" && o.Origin == "") || !a.websiteExists(r.Context(), o.Origin) {
+			http.Error(w, "Website is not configured", 400)
+			return
+		}
+		if o.Email == "" {
+			http.Error(w, "Enter a valid email address", 400)
+			return
+		}
+	}
+	switch v.Get("subscribe") {
+	case "1":
+		for _, pl := range p.Plans {
+			if pl.Scheme == v.Get("scheme_id") || (v.Get("scheme_id") == "" && len(p.Plans) == 1) {
+				o.Scheme, o.Period, o.Interval, o.Amount = pl.Scheme, pl.Period, pl.Interval, pl.Amount
+			}
+		}
+		if o.Period == "" {
+			http.Error(w, "Select a subscription plan", 400)
+			return
+		}
+	case "0":
+		if !p.OneTime {
+			http.Error(w, "This product requires a subscription", 400)
+			return
+		}
+	default:
+		http.Error(w, "Invalid purchase mode", 400)
+		return
+	}
+	ctx := r.Context()
+	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox())
+	if err != nil {
+		http.Error(w, "Unable to create order", 503)
+		return
+	}
+	saved, err := scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND test_mode=$2 AND NOT legacy", key, a.isSandbox()))
+	if err != nil {
+		http.Error(w, "Order unavailable", 503)
+		return
+	}
+	if saved.Slug != o.Slug || saved.Scheme != o.Scheme || saved.Source != o.Source || saved.Email != o.Email || saved.Device != o.Device || saved.UserID != o.UserID || saved.Origin != o.Origin || saved.ExternalID != o.ExternalID {
+		http.Error(w, "Open a new checkout when changing your purchase", 409)
+		return
+	}
+	if saved.Status == "completed" {
+		respond(w, 200, map[string]string{"url": a.receiptURL(key)})
+		return
+	}
+	s, err := a.checkoutSession(ctx, saved)
+	if err != nil {
+		log.Printf("order %d checkout: %v", saved.ID, err)
+		http.Error(w, "Unable to open the payment provider. Please retry.", 502)
+		return
+	}
+	respond(w, 200, map[string]string{"url": s.URL})
+}
+
+func (a *app) receiptURL(key string) string {
+	return a.base + a.prefix + "/orders-success/?key=" + url.QueryEscape(key)
+}
+
+func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, error) {
+	var session stripeSession
+	if o.Session != "" {
+		err := a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(o.Session), nil, "", &session)
+		if err == nil && session.URL == "" {
+			return session, errors.New("checkout session has closed")
+		}
+		return session, err
+	}
+	id := strconv.FormatInt(o.ID, 10)
+	v := url.Values{
+		"mode":                                   {"payment"},
+		"success_url":                            {a.base + a.prefix + "/stripe/return?key=" + o.Key + "&session_id={CHECKOUT_SESSION_ID}"},
+		"cancel_url":                             {a.base + a.prefix + "/checkout/?" + url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}, "scheme_id": {o.Scheme}, "subscribe": {strconv.Itoa(boolNumber(o.Period != ""))}}.Encode()},
+		"client_reference_id":                    {id},
+		"metadata[gopay_order]":                  {id},
+		"line_items[0][quantity]":                {"1"},
+		"line_items[0][price_data][currency]":    {o.Currency},
+		"line_items[0][price_data][unit_amount]": {strconv.FormatInt(o.Amount, 10)},
+		"line_items[0][price_data][product_data][name]": {o.Name},
+	}
+	if o.Email != "" {
+		v.Set("customer_email", o.Email)
+	}
+	if o.Period != "" {
+		v.Set("mode", "subscription")
+		v.Set("line_items[0][price_data][recurring][interval]", o.Period)
+		v.Set("line_items[0][price_data][recurring][interval_count]", strconv.Itoa(o.Interval))
+		v.Set("subscription_data[metadata][gopay_order]", id)
+	}
+	if err := a.stripe(ctx, "POST", "checkout/sessions", v, "gopay-checkout-"+o.Key, &session); err != nil {
+		return session, err
+	}
+	u, err := url.Parse(session.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "checkout.stripe.com" || session.ID == "" {
+		return session, errors.New("unexpected checkout session")
+	}
+	_, err = a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=$2 WHERE id=$1 AND (stripe_session IS NULL OR stripe_session=$2)", o.ID, session.ID)
+	return session, err
+}
+
+func boolNumber(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (a *app) receipt(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if !keyRE.MatchString(key) {
+		http.NotFound(w, r)
+		return
+	}
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND test_mode=$2 AND NOT legacy", key, a.isSandbox()))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Query().Get("format") == "json" {
+		respond(w, 200, map[string]string{"status": o.Status})
+		return
+	}
+	origin := ""
+	if !a.isSandbox() && o.Status == "completed" && o.Source == "web" && a.websiteExists(r.Context(), o.Origin) {
+		origin = o.Origin
+	}
+	a.page(w, "receipt", map[string]any{"Order": o, "Origin": origin})
+}
+
+func (a *app) stripeReturn(w http.ResponseWriter, r *http.Request) {
+	key, id := r.URL.Query().Get("key"), r.URL.Query().Get("session_id")
+	if !keyRE.MatchString(key) || !strings.HasPrefix(id, "cs_") {
+		http.NotFound(w, r)
+		return
+	}
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND stripe_session=$2 AND test_mode=$3 AND NOT legacy", key, id, a.isSandbox()))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Webhooks deliver the authoritative result. The return lookup is bounded so
+	// a slow gateway does not prevent the customer from seeing their order.
+	if a.ready() && o.Status == "pending" && o.Period == "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 1200*time.Millisecond)
+		var s stripeSession
+		if a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(id), nil, "", &s) == nil && s.PaymentStatus == "paid" {
+			_ = a.finishOneTime(ctx, s)
+		}
+		cancel()
+	}
+	http.Redirect(w, r, a.receiptURL(key), http.StatusSeeOther)
+}
+
+func validStripeSignature(header, secret string, body []byte, now time.Time) bool {
+	var stamp string
+	var signatures []string
+	for _, part := range strings.Split(header, ",") {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "t":
+			stamp = v
+		case "v1":
+			signatures = append(signatures, v)
+		}
+	}
+	ts, err := strconv.ParseInt(stamp, 10, 64)
+	if err != nil || ts < now.Unix()-300 || ts > now.Unix()+300 {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(stamp + "."))
+	mac.Write(body)
+	for _, s := range signatures {
+		got, err := hex.DecodeString(s)
+		if err == nil && hmac.Equal(got, mac.Sum(nil)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) webhook(w http.ResponseWriter, r *http.Request) {
+	if !a.ready() {
+		http.Error(w, "Payment webhooks are being configured", 503)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil || !validStripeSignature(r.Header.Get("Stripe-Signature"), a.stripeSecret, body, time.Now()) {
+		http.Error(w, "Invalid Stripe signature", 400)
+		return
+	}
+	var e struct {
+		ID, Type string
+		LiveMode bool
+		Data     struct{ Object json.RawMessage }
+	}
+	if json.Unmarshal(body, &e) != nil || !strings.HasPrefix(e.ID, "evt_") || e.LiveMode != strings.Contains(a.stripeKey, "_live_") {
+		http.Error(w, "Invalid Stripe event", 400)
+		return
+	}
+	ctx := r.Context()
+	var seen bool
+	if err = a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM events WHERE id=$1)", e.ID).Scan(&seen); err != nil {
+		http.Error(w, "Event storage unavailable", 503)
+		return
+	}
+	if seen {
+		w.WriteHeader(204)
+		return
+	}
+	switch e.Type {
+	case "checkout.session.completed", "checkout.session.async_payment_succeeded":
+		var s stripeSession
+		if err = json.Unmarshal(e.Data.Object, &s); err == nil && s.Mode == "payment" && s.PaymentStatus == "paid" {
+			err = a.finishOneTime(ctx, s)
+		}
+	case "checkout.session.async_payment_failed", "checkout.session.expired":
+		var s stripeSession
+		if err = json.Unmarshal(e.Data.Object, &s); err == nil {
+			_, err = a.db.ExecContext(ctx, "UPDATE orders SET status='failed' WHERE stripe_session=$1 AND status='pending' AND NOT legacy", s.ID)
+		}
+	case "invoice.paid":
+		// Stripe limits the number of webhook API versions per account. Read
+		// the invoice in our pinned client version even when the event shape
+		// differs, then apply the usual order and amount checks.
+		var ref struct{ ID string }
+		if err = json.Unmarshal(e.Data.Object, &ref); err == nil && strings.HasPrefix(ref.ID, "in_") {
+			var inv stripeInvoice
+			if err = a.stripe(ctx, "GET", "invoices/"+url.PathEscape(ref.ID), nil, "", &inv); err == nil && inv.Subscription != "" {
+				err = a.finishInvoice(ctx, inv)
+			}
+		}
+	case "customer.subscription.updated", "customer.subscription.deleted":
+		var s stripeSubscription
+		if err = json.Unmarshal(e.Data.Object, &s); err == nil {
+			var current stripeSubscription
+			if err = a.stripe(ctx, "GET", "subscriptions/"+url.PathEscape(s.ID), nil, "", &current); err == nil {
+				err = a.updateSubscription(ctx, current)
+			}
+		}
+	}
+	if err == nil {
+		_, err = a.db.ExecContext(ctx, "INSERT INTO events(id,event_type) VALUES($1,$2) ON CONFLICT DO NOTHING", e.ID, e.Type)
+	}
+	if err != nil {
+		log.Printf("Stripe event %s (%s): %v", e.ID, e.Type, err)
+		http.Error(w, "Retry event processing", 503)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *app) finishOneTime(ctx context.Context, s stripeSession) error {
+	id, _ := strconv.ParseInt(s.Metadata["gopay_order"], 10, 64)
+	if id == 0 || s.Mode != "payment" || s.PaymentStatus != "paid" || s.PaymentIntent == "" {
+		return nil
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND NOT legacy FOR UPDATE", id, a.isSandbox()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if o.Period != "" || o.Amount != s.AmountTotal || o.Currency != s.Currency || (o.Session != "" && o.Session != s.ID) {
+		return errors.New("payment does not match order")
+	}
+	if o.Status == "completed" {
+		return nil
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_session=$2,stripe_payment=$3,status='completed',payment_method='stripe',paid_at=now() WHERE id=$1", o.ID, s.ID, s.PaymentIntent); err != nil {
+		return err
+	}
+	if err = enqueueDeliveries(ctx, tx, o); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
+	id, _ := strconv.ParseInt(inv.SubscriptionDetails.Metadata["gopay_order"], 10, 64)
+	migratedID, _ := strconv.ParseInt(inv.SubscriptionDetails.Metadata["gopay_legacy_subscription"], 10, 64)
+	if (id == 0 && (migratedID == 0 || !a.isSandbox())) || inv.Status != "paid" || inv.AmountPaid == 0 || inv.PaymentIntent == "" {
+		return nil
+	}
+	initial := inv.BillingReason == "subscription_create" && migratedID == 0
+	if inv.BillingReason != "subscription_create" && inv.BillingReason != "subscription_cycle" {
+		return nil
+	}
+	var sub stripeSubscription
+	if err := a.stripe(ctx, "GET", "subscriptions/"+url.PathEscape(inv.Subscription), nil, "", &sub); err != nil {
+		return err
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var o order
+	if migratedID != 0 {
+		err = tx.QueryRowContext(ctx, "SELECT initial_order_id FROM subscriptions WHERE id=$1 AND stripe_schedule IS NOT NULL AND stripe_customer=$2 AND (stripe_id IS NULL OR stripe_id=$3) FOR UPDATE", migratedID, inv.Customer, inv.Subscription).Scan(&id)
+		if err == nil {
+			o, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND legacy AND test_mode FOR UPDATE", id))
+		}
+	} else {
+		o, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND NOT legacy FOR UPDATE", id, a.isSandbox()))
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if o.Period == "" || o.Amount != inv.AmountPaid || o.Currency != inv.Currency {
+		return errors.New("invoice does not match order")
+	}
+	if migratedID != 0 {
+		o.SubscriptionID = migratedID
+		_, err = tx.ExecContext(ctx, "UPDATE subscriptions SET stripe_id=$2,status=$3,next_payment=$4,cancel_at_period_end=$5,legacy=false WHERE id=$1", migratedID, inv.Subscription, sub.Status, periodEnd(sub), sub.CancelAtPeriodEnd)
+	} else {
+		err = tx.QueryRowContext(ctx, "INSERT INTO subscriptions(initial_order_id,stripe_id,stripe_customer,status,next_payment,cancel_at_period_end) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(stripe_id) DO UPDATE SET status=EXCLUDED.status,next_payment=EXCLUDED.next_payment,cancel_at_period_end=EXCLUDED.cancel_at_period_end RETURNING id", id, inv.Subscription, inv.Customer, sub.Status, periodEnd(sub), sub.CancelAtPeriodEnd).Scan(&o.SubscriptionID)
+	}
+	if err != nil {
+		return err
+	}
+	if initial {
+		if o.Status == "completed" {
+			if o.Invoice != inv.ID {
+				return errors.New("initial order has a different invoice")
+			}
+			return tx.Commit()
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_payment=$2,stripe_invoice=$3,status='completed',payment_method='stripe',paid_at=now(),subscription_id=$4 WHERE id=$1", id, inv.PaymentIntent, inv.ID, o.SubscriptionID)
+	} else {
+		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id).Scan(&o.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tx.Commit()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err = enqueueDeliveries(ctx, tx, o); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func periodEnd(s stripeSubscription) any {
+	if s.CurrentPeriodEnd <= 0 {
+		return nil
+	}
+	return time.Unix(s.CurrentPeriodEnd, 0).UTC()
+}
+
+func (a *app) updateSubscription(ctx context.Context, s stripeSubscription) error {
+	_, err := a.db.ExecContext(ctx, "UPDATE subscriptions SET status=$2,next_payment=$3,cancel_at_period_end=$4 WHERE stripe_id=$1", s.ID, s.Status, periodEnd(s), s.CancelAtPeriodEnd)
+	return err
+}

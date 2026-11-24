@@ -1,0 +1,339 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+//go:embed schema.sql
+var schema string
+
+//go:embed ui.html
+var ui string
+
+//go:embed ui.css
+var css string
+
+//go:embed ui.js
+var js string
+
+type app struct {
+	db                                               *sql.DB
+	base, prefix, adminHash, stripeKey, stripeSecret string
+	hc                                               *http.Client
+	tmpl                                             *template.Template
+}
+
+type product struct {
+	ID                          int64
+	Slug, Name, Image, Currency string
+	Amount                      int64
+	OneTime, Active             bool
+	Plans                       []plan
+}
+
+type plan struct {
+	Scheme, Period string
+	Interval       int
+	Amount         int64
+}
+
+type order struct {
+	ID, ProductID, Amount, SubscriptionID                                               int64
+	Key, Slug, Name, Image, Currency, Source, Email, UserID, Device, Origin, ExternalID string
+	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
+	Interval                                                                            int
+	Renewal                                                                             bool
+	PaidAt                                                                              sql.NullTime
+}
+
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at"
+
+func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt)
+	return
+}
+
+func main() {
+	db, err := sql.Open("pgx", os.Getenv("GOPAY_DB"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(8)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		log.Fatal("schema: ", err)
+	}
+	cancel()
+	if len(os.Args) == 2 && os.Args[1] == "import" {
+		if err := importLegacy(db, os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	a := &app{
+		db:           db,
+		base:         strings.TrimRight(os.Getenv("GOPAY_BASE"), "/"),
+		prefix:       strings.TrimRight(os.Getenv("GOPAY_PREFIX"), "/"),
+		adminHash:    os.Getenv("GOPAY_ADMIN_SHA256"),
+		stripeKey:    os.Getenv("GOPAY_STRIPE_KEY"),
+		stripeSecret: os.Getenv("GOPAY_STRIPE_WEBHOOK"),
+		hc:           &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		tmpl: template.Must(template.New("ui").Funcs(template.FuncMap{
+			"money": func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
+			"upper": strings.ToUpper,
+		}).Parse(ui)),
+	}
+	baseURL, err := url.Parse(a.base)
+	if err != nil || baseURL.Scheme != "https" || baseURL.Host == "" || baseURL.Path != "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" || len(a.adminHash) != 64 {
+		log.Fatal("invalid public origin or administrator configuration")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+a.prefix+"/healthz", a.health)
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui.css", asset("text/css; charset=UTF-8", css))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/{$}", a.catalog)
+	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.checkout)
+	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.startPayment)
+	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.receipt)
+	mux.HandleFunc("GET "+a.prefix+"/stripe/return", a.stripeReturn)
+	mux.HandleFunc("POST "+a.prefix+"/stripe/webhook", a.webhook)
+	mux.HandleFunc("GET "+a.prefix+"/admin/{$}", a.admin(a.dashboard))
+	mux.HandleFunc("POST "+a.prefix+"/admin/product", a.admin(a.saveProduct))
+	mux.HandleFunc("POST "+a.prefix+"/admin/plan", a.admin(a.savePlan))
+	mux.HandleFunc("POST "+a.prefix+"/admin/site", a.admin(a.saveWebsite))
+	mux.HandleFunc("POST "+a.prefix+"/admin/retry", a.admin(a.retryDelivery))
+	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.cancelSubscription))
+	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
+		go a.runDeliveries()
+	}
+	addr := os.Getenv("GOPAY_LISTEN")
+	if addr == "" {
+		addr = "127.0.0.1:18085"
+	}
+	server := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 23 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	log.Print("Go payment server listening on ", addr)
+	log.Fatal(server.ListenAndServe())
+}
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func asset(contentType, body string) http.HandlerFunc {
+	sum := sha256.Sum256([]byte(body))
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public,max-age=3600")
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(304)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+func token() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func (a *app) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	if err := a.db.PingContext(ctx); err != nil {
+		http.Error(w, "database unavailable", 503)
+		return
+	}
+	respond(w, 200, map[string]any{"ok": true, "payments_configured": a.ready()})
+}
+
+func respond(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (a *app) page(w http.ResponseWriter, name string, data map[string]any) {
+	data["Prefix"] = a.prefix
+	data["Ready"] = a.ready()
+	data["Sandbox"] = !strings.Contains(a.stripeKey, "_live_")
+	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	if err := a.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		log.Print("render ", name, ": ", err)
+	}
+}
+
+func (a *app) getProduct(ctx context.Context, slug string) (product, error) {
+	var p product
+	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE p.slug=$1 AND p.active ORDER BY s.scheme", slug)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pl plan
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount); err != nil {
+			return p, err
+		}
+		if pl.Scheme != "" {
+			p.Plans = append(p.Plans, pl)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return p, err
+	}
+	if p.ID == 0 {
+		return p, sql.ErrNoRows
+	}
+	return p, nil
+}
+
+var slugRE = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,127}$")
+var idRE = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+var deviceRE = regexp.MustCompile("^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$")
+var keyRE = regexp.MustCompile("^[a-f0-9]{48}$")
+
+func normalOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return ""
+	}
+	return "https://" + strings.ToLower(u.Host)
+}
+
+func (a *app) catalog(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), "SELECT slug,name,image,currency,amount FROM products WHERE active ORDER BY id")
+	if err != nil {
+		http.Error(w, "Unable to load products", 503)
+		return
+	}
+	defer rows.Close()
+	products := []product{}
+	for rows.Next() {
+		var p product
+		if err = rows.Scan(&p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount); err != nil {
+			http.Error(w, "Unable to load products", 503)
+			return
+		}
+		products = append(products, p)
+	}
+	if rows.Err() != nil {
+		http.Error(w, "Unable to load products", 503)
+		return
+	}
+	a.page(w, "catalog", map[string]any{"Products": products})
+}
+
+func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	p, err := a.getProduct(r.Context(), q.Get("product"))
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Unable to load checkout", 503)
+		return
+	}
+	source := q.Get("source")
+	if source == "" {
+		source = "app"
+		if q.Has("userid") {
+			source = "web"
+		}
+	}
+	if source != "web" && source != "app" {
+		http.Error(w, "Invalid checkout source", 400)
+		return
+	}
+	origin := normalOrigin(q.Get("return_origin"))
+	if q.Get("return_origin") != "" && origin == "" {
+		http.Error(w, "Invalid website", 400)
+		return
+	}
+	userID, device := q.Get("userid"), q.Get("device_id")
+	if device == "" {
+		device = q.Get("deviceId")
+	}
+	if (userID != "" && !idRE.MatchString(userID)) || (device != "" && !deviceRE.MatchString(strings.ToLower(device))) {
+		http.Error(w, "Invalid buyer reference", 400)
+		return
+	}
+	subscribe := q.Get("subscribe")
+	if subscribe != "" && subscribe != "0" && subscribe != "1" {
+		http.Error(w, "Invalid purchase type", 400)
+		return
+	}
+	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": q.Get("scheme_id"), "Key": token()})
+}
+
+func cleanEmail(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) > 254 {
+		return ""
+	}
+	e, err := mail.ParseAddress(raw)
+	if err != nil || e.Address != raw {
+		return ""
+	}
+	return raw
+}
+
+func (a *app) ready() bool {
+	return (strings.HasPrefix(a.stripeKey, "sk_test_") || strings.HasPrefix(a.stripeKey, "rk_test_") || ((strings.HasPrefix(a.stripeKey, "sk_live_") || strings.HasPrefix(a.stripeKey, "rk_live_")) && os.Getenv("GOPAY_LIVE") == "1")) && strings.HasPrefix(a.stripeSecret, "whsec_")
+}
+
+func (a *app) isSandbox() bool {
+	return !strings.Contains(a.stripeKey, "_live_")
+}
+
+func (a *app) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		sum := sha256.Sum256([]byte(pass))
+		if !ok || user != "admin" || subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(a.adminHash)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Go payments", charset="UTF-8"`)
+			http.Error(w, "Administrator login required", 401)
+			return
+		}
+		if r.Method == "POST" && r.Header.Get("Origin") != a.base {
+			http.Error(w, "Invalid request origin", 403)
+			return
+		}
+		next(w, r)
+	}
+}
