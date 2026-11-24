@@ -57,8 +57,13 @@ def prepare(row):
     if existing:
         result = stripe("subscription_schedules/" + existing)
     else:
-        sku = "gopay_legacy_{}_{}_{}_{}".format(row["currency"], row["amount"], row["period"], row["interval"])
-        product = stripe("products", {"name": row["slug"] + " (sandbox migration)"}, "product-" + sku)
+        stripe_product = "gopay_legacy_" + row["slug"].replace("-", "_")
+        try:
+            product = stripe("products/" + stripe_product)
+        except RuntimeError as error:
+            if "HTTP 404" not in str(error):
+                raise
+            product = stripe("products", {"id": stripe_product, "name": row["slug"] + " (sandbox migration)"}, "product-" + stripe_product)
         schedule = {
             "customer": row["customer"], "start_date": row["next_payment"],
             "end_behavior": "release",
