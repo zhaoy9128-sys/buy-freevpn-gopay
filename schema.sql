@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS audit (
     detail text NOT NULL
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS test_mode boolean NOT NULL DEFAULT true;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS legacy_key_hash text NOT NULL DEFAULT '';
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS stripe_schedule text;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_amount bigint;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_currency text;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_period text;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_interval integer;
 UPDATE deliveries AS d SET status='sandbox' FROM orders AS o
 WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.status='queued';

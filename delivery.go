@@ -85,17 +85,16 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 	var target string
 	headers := http.Header{"Content-Type": {"application/json"}}
 	t := o.PaidAt.Time
-	zone, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		zone = time.FixedZone("UTC+8", 8*3600)
-	}
-	paid := t.In(zone).Format("2006-01-02 15:04:05")
+	paid := t.UTC().Format("2006-01-02 15:04:05")
 	mode := "one_time"
 	billing := "One-time payment"
 	sub := o.Period != ""
 	if sub {
 		mode = "subscription"
 		billing = fmt.Sprintf("Every %d %s", o.Interval, o.Period)
+		if o.Interval > 1 {
+			billing += "s"
+		}
 	}
 	num := strconv.FormatInt(o.ID, 10)
 	total := fmt.Sprintf("%d.%02d", o.Amount/100, o.Amount%100)

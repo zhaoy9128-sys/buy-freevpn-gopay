@@ -240,6 +240,10 @@ func boolNumber(b bool) int {
 
 func (a *app) receipt(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
+	if r.URL.Query().Has("goxvpn_order") {
+		a.showLegacyReceipt(w, r, r.URL.Query().Get("goxvpn_order"))
+		return
+	}
 	if !keyRE.MatchString(key) {
 		http.NotFound(w, r)
 		return
@@ -258,6 +262,26 @@ func (a *app) receipt(w http.ResponseWriter, r *http.Request) {
 		origin = o.Origin
 	}
 	a.page(w, "receipt", map[string]any{"Order": o, "Origin": origin})
+}
+
+func (a *app) legacyReceipt(w http.ResponseWriter, r *http.Request) {
+	a.showLegacyReceipt(w, r, r.PathValue("id"))
+}
+
+func (a *app) showLegacyReceipt(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	key := r.URL.Query().Get("key")
+	if err != nil || id <= 0 || len(key) < 12 || len(key) > 128 {
+		http.NotFound(w, r)
+		return
+	}
+	sum := sha256.Sum256([]byte(key))
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE id=$1 AND legacy AND legacy_key_hash=$2 AND status='completed'", id, hex.EncodeToString(sum[:])))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	a.page(w, "receipt", map[string]any{"Order": o})
 }
 
 func (a *app) stripeReturn(w http.ResponseWriter, r *http.Request) {
@@ -438,10 +462,13 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 	}
 	defer tx.Rollback()
 	var o order
+	var migration plan
+	var migrationCurrency string
 	if migratedID != 0 {
-		err = tx.QueryRowContext(ctx, "SELECT initial_order_id FROM subscriptions WHERE id=$1 AND stripe_schedule IS NOT NULL AND stripe_customer=$2 AND (stripe_id IS NULL OR stripe_id=$3) FOR UPDATE", migratedID, inv.Customer, inv.Subscription).Scan(&id)
+		err = tx.QueryRowContext(ctx, "SELECT initial_order_id,migration_amount,migration_currency,migration_period,migration_interval FROM subscriptions WHERE id=$1 AND stripe_schedule IS NOT NULL AND stripe_customer=$2 AND (stripe_id IS NULL OR stripe_id=$3) FOR UPDATE", migratedID, inv.Customer, inv.Subscription).Scan(&id, &migration.Amount, &migrationCurrency, &migration.Period, &migration.Interval)
 		if err == nil {
 			o, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND legacy AND test_mode FOR UPDATE", id))
+			o.Amount, o.Currency, o.Period, o.Interval = migration.Amount, migrationCurrency, migration.Period, migration.Interval
 		}
 	} else {
 		o, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND NOT legacy FOR UPDATE", id, a.isSandbox()))
@@ -473,7 +500,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_payment=$2,stripe_invoice=$3,status='completed',payment_method='stripe',paid_at=now(),subscription_id=$4 WHERE id=$1", id, inv.PaymentIntent, inv.ID, o.SubscriptionID)
 	} else {
-		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id).Scan(&o.ID)
+		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,external_checkout_id,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, o.Amount, o.Currency, o.Period, o.Interval).Scan(&o.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit()
 		}

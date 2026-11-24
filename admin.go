@@ -310,10 +310,18 @@ func importLegacy(db *sql.DB, input io.Reader) error {
 			if err != nil {
 				return err
 			}
+			// Remove the inferred ID from the initial preview once the original
+			// WooCommerce ID is present. Checkout still accepts the inferred ID.
+			alias := strconv.Itoa(pl.Interval) + "_" + pl.Period
+			if alias != pl.Scheme {
+				if _, err = tx.Exec("DELETE FROM plans WHERE product_id=$1 AND scheme=$2 AND period=$3 AND interval_count=$4 AND amount=$5", p.ID, alias, pl.Period, pl.Interval, pl.Amount); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for _, o := range snapshot.Orders {
-		_, err = tx.Exec("INSERT INTO orders(id, checkout_key,legacy,product_slug,product_name,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,status,payment_method,subscription_id,renewal) VALUES($1,$2,true,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,0),$16) ON CONFLICT(id) DO NOTHING", o.ID, token(), o.Slug, o.Name, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Status, o.Method, o.SubscriptionID, o.Renewal)
+		_, err = tx.Exec("INSERT INTO orders(id,checkout_key,legacy,product_slug,product_name,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,status,payment_method,subscription_id,renewal,legacy_key_hash) VALUES($1,$2,true,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,0),$16,$17) ON CONFLICT(id) DO UPDATE SET status=EXCLUDED.status,legacy_key_hash=EXCLUDED.legacy_key_hash WHERE orders.legacy", o.ID, token(), o.Slug, o.Name, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Status, o.Method, o.SubscriptionID, o.Renewal, o.LegacyKeyHash)
 		if err != nil {
 			return err
 		}
@@ -336,6 +344,9 @@ func importLegacy(db *sql.DB, input io.Reader) error {
 				return err
 			}
 		}
+	}
+	if _, err = tx.Exec("SELECT setval(pg_get_serial_sequence('products','id'),greatest((SELECT max(id) FROM products),(SELECT last_value FROM products_id_seq)))"); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err

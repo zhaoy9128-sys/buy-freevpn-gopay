@@ -58,6 +58,7 @@ type plan struct {
 }
 
 type order struct {
+	LegacyKeyHash                                                                       string
 	ID, ProductID, Amount, SubscriptionID                                               int64
 	Key, Slug, Name, Image, Currency, Source, Email, UserID, Device, Origin, ExternalID string
 	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
@@ -115,6 +116,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.catalog)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.checkout)
+	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
 	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.startPayment)
 	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.receipt)
 	mux.HandleFunc("GET "+a.prefix+"/stripe/return", a.stripeReturn)
@@ -298,7 +300,16 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid purchase type", 400)
 		return
 	}
-	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": q.Get("scheme_id"), "Key": token()})
+	scheme := q.Get("scheme_id")
+	if subscribe == "1" && scheme != "" {
+		for _, pl := range p.Plans {
+			if pl.Scheme == scheme || strconv.Itoa(pl.Interval)+"_"+pl.Period == scheme {
+				scheme = pl.Scheme
+				break
+			}
+		}
+	}
+	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token()})
 }
 
 func cleanEmail(raw string) string {
