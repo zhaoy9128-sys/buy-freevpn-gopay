@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCheckoutBrandAndBillingSummary(t *testing.T) {
+	p := product{Name: "NexrayVPN-SVIP-Year", Slug: "nexrayvpn-svip-year", Currency: "usd", Amount: 4999, Plans: []plan{{Scheme: "annual", Period: "year", Interval: 1, Amount: 4999}, {Scheme: "quarter", Period: "month", Interval: 3, Amount: 1699}}}
+	d := checkoutDisplay(p, true, "quarter")
+	if d["Brand"] != "Nexray VPN" || d["Amount"] != int64(1699) || d["Cycle"] != "Every 3 months" {
+		t.Fatal(d)
+	}
+	if checkoutDisplay(p, true, "")["Selected"] != false {
+		t.Fatal("unselected plan showed a payable amount")
+	}
+	if checkoutDisplay(p, false, "")["Amount"] != int64(4999) {
+		t.Fatal("one-time amount changed")
+	}
+	if checkoutBrand("BBVPNBox-VIP-Month") != "BBVPNBox" {
+		t.Fatal("brand was hardcoded")
+	}
+}
+
+func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
+	image := "https://buy.freevpn.fyi/wp-content/uploads/2026/11/imageye___-_imgi_1_app-icon.png"
+	p := product{Name: "NexrayVPN-SVIP-Year", Slug: "nexrayvpn-svip-year", Image: image, Currency: "usd", Amount: 4999, Plans: []plan{{Scheme: "annual", Period: "year", Interval: 1, Amount: 4999}}}
+	for _, source := range []string{"web", "app"} {
+		for _, subscribe := range []bool{false, true} {
+			data := map[string]any{"Product": p, "Source": source, "Subscribe": subscribe, "Scheme": "", "Ready": true, "Email": "buyer@example.com", "UserID": "buyer-reference", "Device": "device-test", "Key": strings.Repeat("a", 48), "Origin": "https://xxvpn.co", "CheckoutID": "checkout-reference"}
+			var out bytes.Buffer
+			if err := newTemplates().ExecuteTemplate(&out, "checkout", data); err != nil {
+				t.Fatal(err)
+			}
+			html := out.String()
+			for _, v := range []string{p.Name, p.Slug, image, `name="userid" value="buyer-reference"`, `name="return_origin" value="https://xxvpn.co"`, `data-price>USD 49.99`, `data-button-label`, `Order summary`} {
+				if !strings.Contains(html, v) {
+					t.Fatalf("missing %s", v)
+				}
+			}
+			if strings.Contains(html, `id="email"`) != (source == "web") {
+				t.Fatal("incorrect buyer email field")
+			}
+			if strings.Contains(html, `name="scheme_id"`) != subscribe {
+				t.Fatal("incorrect subscription control")
+			}
+			if subscribe && !strings.Contains(html, "Automatic renewal:") {
+				t.Fatal("renewal disclosure missing")
+			}
+			if dir := os.Getenv("GOPAY_RENDER_DIR"); dir != "" {
+				os.MkdirAll(filepath.Join(dir, "assets"), 0755)
+				name := source + "-single"
+				if subscribe {
+					name = source + "-subscription"
+				}
+				os.WriteFile(filepath.Join(dir, name+".html"), out.Bytes(), 0644)
+				os.WriteFile(filepath.Join(dir, "assets/ui-v4.css"), []byte(css), 0644)
+				os.WriteFile(filepath.Join(dir, "assets/ui-v4.js"), []byte(js), 0644)
+			}
+		}
+	}
+	for _, status := range []string{"pending", "failed", "completed"} {
+		var out bytes.Buffer
+		data := map[string]any{"Order": order{Name: p.Name, Slug: p.Slug, Image: image, Currency: "usd", Amount: 4999, ID: 10000000, Status: status, Email: "buyer@example.com"}, "Origin": "https://xxvpn.co"}
+		if err := newTemplates().ExecuteTemplate(&out, "receipt", data); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "You're all set.") != (status == "completed") {
+			t.Fatal("unpaid order displayed success")
+		}
+		if strings.Contains(out.String(), `class="primary return-link"`) != (status == "completed") {
+			t.Fatal("unpaid order displayed return link")
+		}
+		if dir := os.Getenv("GOPAY_RENDER_DIR"); dir != "" {
+			os.WriteFile(filepath.Join(dir, "receipt-"+status+".html"), out.Bytes(), 0644)
+		}
+	}
+}

@@ -131,8 +131,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.withStripe("active", (*app).health))
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
-	mux.HandleFunc("GET "+a.prefix+"/assets/ui.css", asset("text/css; charset=UTF-8", css))
-	mux.HandleFunc("GET "+a.prefix+"/assets/ui.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v4.css", asset("text/css; charset=UTF-8", css))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v4.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v3.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v3.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
@@ -167,12 +167,15 @@ func main() {
 
 func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
-		"money":       func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
-		"upper":       strings.ToUpper,
-		"statusLabel": adminStatusLabel,
-		"statusTone":  adminStatusTone,
-		"periodLabel": adminPeriodLabel,
-		"methodLabel": adminMethodLabel,
+		"checkoutBrand":   checkoutBrand,
+		"billingCycle":    billingCycle,
+		"checkoutDisplay": checkoutDisplay,
+		"money":           func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
+		"upper":           strings.ToUpper,
+		"statusLabel":     adminStatusLabel,
+		"statusTone":      adminStatusTone,
+		"periodLabel":     adminPeriodLabel,
+		"methodLabel":     adminMethodLabel,
 	}).Parse(ui))
 	return template.Must(pages.Parse(consoleHTML))
 }
