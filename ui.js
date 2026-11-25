@@ -8,7 +8,7 @@ if (checkout) {
       document.querySelectorAll('[data-price]').forEach(node => {
         node.textContent = amount ? `${checkout.dataset.currency} ${(Number(amount) / 100).toFixed(2)}` : '—';
       });
-      document.querySelectorAll('[data-cycle]').forEach(node => {
+      document.querySelectorAll('[data-summary-cycle]').forEach(node => {
         node.textContent = selected?.dataset.cycle || 'Select a billing cycle';
       });
     };

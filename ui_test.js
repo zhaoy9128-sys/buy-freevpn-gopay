@@ -1,0 +1,31 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+
+test('billing summary preserves option labels and restores payment button on failure', async () => {
+  const handlers = {};
+  const option = { dataset: { amount: '1699', cycle: 'Every 3 months' }, textContent: 'USD 16.99 · Every 3 months' };
+  const plan = { selectedOptions: [option], addEventListener: (name, fn) => { handlers[name] = fn; } };
+  const prices = [{ textContent: '' }, { textContent: '' }];
+  const cycles = [{ textContent: '' }, { textContent: '' }];
+  const label = { textContent: 'Continue to payment' };
+  const message = { textContent: '' };
+  const attributes = {};
+  const button = { disabled: false, querySelector: () => label, setAttribute: (key, value) => { attributes[key] = value; }, removeAttribute: key => { delete attributes[key]; } };
+  const checkout = { action: '/api/payment', dataset: { currency: 'USD' }, querySelector: selector => selector === 'button' ? button : selector === '[data-message]' ? message : plan, addEventListener: (name, fn) => { handlers[name] = fn; } };
+  const document = { querySelector: selector => selector === '[data-checkout]' ? checkout : null, querySelectorAll: selector => selector === '[data-price]' ? prices : selector === '[data-cycle]' ? [...cycles, option] : cycles };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), { document, URLSearchParams, FormData: class { *[Symbol.iterator]() {} }, fetch: async () => ({ ok: false, text: async () => 'Please retry.' }) });
+  assert.equal(option.textContent, 'USD 16.99 · Every 3 months');
+  assert.equal(prices[0].textContent, 'USD 16.99');
+  assert.equal(cycles[0].textContent, 'Every 3 months');
+  plan.selectedOptions = [{ dataset: {} }];
+  handlers.change();
+  assert.equal(prices[0].textContent, '—');
+  assert.equal(cycles[0].textContent, 'Select a billing cycle');
+  await handlers.submit({ preventDefault() {} });
+  assert.equal(message.textContent, 'Please retry.');
+  assert.equal(label.textContent, 'Continue to payment');
+  assert.equal(button.disabled, false);
+  assert.equal(attributes['aria-busy'], undefined);
+});
