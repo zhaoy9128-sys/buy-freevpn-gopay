@@ -12,6 +12,10 @@ func checkoutBrand(name string) string {
 	}
 	return brand
 }
+
+func isShadowGo(slug, name string) bool {
+	return strings.HasPrefix(slug, "shadowgovpn-") || strings.EqualFold(checkoutBrand(name), "ShadowGoVPN")
+}
 func billingCycle(n int, period string) string {
 	if n == 1 {
 		return "Every " + period
@@ -42,5 +46,5 @@ func checkoutDisplay(p product, subscribe bool, scheme string) map[string]any {
 			}
 		}
 	}
-	return map[string]any{"Brand": checkoutBrand(p.Name), "Nexray": strings.HasPrefix(p.Slug, "nexrayvpn-"), "Shadow": strings.HasPrefix(p.Slug, "shadowgovpn-"), "Amount": amount, "Cycle": cycle, "Selected": selected, "Regular": regular, "Discount": discount, "Savings": regular - amount, "HasOffer": subscribe && hasOffer}
+	return map[string]any{"Brand": checkoutBrand(p.Name), "Nexray": strings.HasPrefix(p.Slug, "nexrayvpn-"), "Shadow": isShadowGo(p.Slug, p.Name), "Amount": amount, "Cycle": cycle, "Selected": selected, "Regular": regular, "Discount": discount, "Savings": regular - amount, "HasOffer": subscribe && hasOffer}
 }

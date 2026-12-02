@@ -35,6 +35,12 @@ var css string
 //go:embed ui.js
 var js string
 
+//go:embed shadowgo-checkout.css
+var shadowGoCSS string
+
+//go:embed shadowgo-checkout.jpg
+var shadowGoArtwork string
+
 //go:embed console.html
 var consoleHTML string
 
@@ -137,6 +143,8 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.css", asset("text/css; charset=UTF-8", shadowGoCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.jpg", asset("image/jpeg", shadowGoArtwork))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v4.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v4.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
@@ -173,6 +181,7 @@ func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
 		"adminTime":       adminTime,
 		"checkoutBrand":   checkoutBrand,
+		"isShadowGo":      isShadowGo,
 		"billingCycle":    billingCycle,
 		"checkoutDisplay": checkoutDisplay,
 		"money":           func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },

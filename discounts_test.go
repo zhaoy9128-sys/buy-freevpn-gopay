@@ -50,13 +50,25 @@ func TestShadowGoCheckoutOffers(t *testing.T) {
 	if err := newTemplates().ExecuteTemplate(&out, "checkout", data); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"Google Play", "jump.hokoapp.goxfreevpn", "USD 2.09", "USD 2.99", `data-discount="30"`, `data-amount="299"`, `data-discount-percent>30`} {
+	for _, v := range []string{"Google Play", "jump.hokoapp.goxfreevpn", "USD 2.09", "USD 2.99", "shadowgo-theme", "/assets/shadowgo-checkout.css", "/assets/shadowgo-checkout.jpg", `data-discount="30"`, `data-amount="299"`, `data-discount-percent>30`} {
 		if !strings.Contains(out.String(), v) {
 			t.Fatalf("missing %s", v)
 		}
 	}
 	if strings.Contains(out.String(), `id="email"`) {
 		t.Fatal("app checkout requires email")
+	}
+	if strings.Contains(out.String(), `class="shield-art"`) {
+		t.Fatal("ShadowGoVPN rendered the default illustration")
+	}
+
+	out.Reset()
+	o := order{Name: p.Name, Slug: p.Slug, Amount: 209, Currency: "usd", Status: "completed"}
+	if err := newTemplates().ExecuteTemplate(&out, "receipt", map[string]any{"Order": o}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "shadowgo-theme") || !strings.Contains(out.String(), "USD 2.09") {
+		t.Fatal("ShadowGoVPN receipt is missing the theme or amount")
 	}
 }
 

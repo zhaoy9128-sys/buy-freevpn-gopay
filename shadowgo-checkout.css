@@ -1,0 +1,93 @@
+.shadowgo-theme {
+  color-scheme: dark;
+  --ink: #f7f4f0;
+  --muted: #b7b6c0;
+  --line: #343543;
+  --teal: #ff9d59;
+  background: #10121d;
+  color: var(--ink);
+}
+
+.shadowgo-theme .checkout-shell { padding-bottom: 42px; }
+.shadowgo-theme .checkout-header { margin-bottom: 30px; }
+.shadowgo-theme .secure-label { color: var(--muted); }
+.shadowgo-theme .checkout-layout { gap: 42px; grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr); }
+.shadowgo-theme .plan-panel { display: block; padding-top: 0; }
+.shadowgo-intro h1 { font-size: 40px; line-height: 1.15; overflow-wrap: anywhere; }
+.shadowgo-intro h1 span { color: var(--teal); }
+.shadowgo-intro p { margin-top: 8px; color: var(--muted); font-size: 14px; }
+.shadowgo-artwork {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 20px 0 16px;
+  border-radius: 17px;
+  border: 1px solid #563725;
+  background: #10131f;
+}
+
+.shadowgo-theme :is(.selected-product, .payment-card, .receipt-order) {
+  background: #191b28;
+  border-color: var(--line);
+  box-shadow: 0 16px 38px #07071039;
+}
+.shadowgo-theme .selected-product { margin-top: 0; }
+.shadowgo-theme .plan-badge { background: #38271f; color: #ffb079; }
+.shadowgo-theme .app-store-link {
+  margin-top: 16px;
+  border-color: var(--line);
+  background: #191b28;
+  color: #efc8ad;
+}
+.shadowgo-theme .app-store-link:hover { border-color: #ff9d59; }
+.shadowgo-theme .intro-offer {
+  background: #32231e;
+  border-color: #704526;
+  color: #f6ccb0;
+}
+.shadowgo-theme :is(.summary-row > span:last-child, .powered-by strong) { color: #d9d7df; }
+.shadowgo-theme .intro-offer strong,
+.shadowgo-theme .offer-pill,
+.shadowgo-theme .summary-discount,
+.shadowgo-theme .summary-discount > span:last-child { color: #ffab71; }
+.shadowgo-theme :is(.field-help, .renewal-note, .powered-by, .payment-help) { color: var(--muted); font-size: 12px; }
+.shadowgo-theme :is(.input-with-icon svg, .payment-card input::placeholder) { color: #a6a5b2; }
+.shadowgo-theme .payment-card input:not([type=hidden]),
+.shadowgo-theme .payment-card select {
+  background: #11131e;
+  border-color: #4b4c5b;
+  color: var(--ink);
+  font-size: 16px;
+}
+.shadowgo-theme .payment-card :is(input, select):focus {
+  border-color: #ff9d59;
+  box-shadow: 0 0 0 3px #ff9d592a;
+}
+.shadowgo-theme :is(button, input, select, a):focus-visible { outline-color: #ff9d59; }
+.shadowgo-theme .device-note { background: #272734; color: var(--ink); }
+.shadowgo-theme .primary {
+  background: linear-gradient(110deg, #ffad5f, #ff843e);
+  color: #24150c;
+  box-shadow: 0 7px 20px #ff843e25;
+}
+.shadowgo-theme .primary:hover:not(:disabled) { background: #ffb476; }
+.shadowgo-theme .primary[aria-busy=true]::before { border-color: #24150c44; border-top-color: #24150c; }
+.shadowgo-theme .sandbox-note { color: #ffd8a6; background: #3b2a20; }
+.shadowgo-theme .message { color: #ffb5a7; }
+.shadowgo-theme :is(.seal, .status-icon) { color: #ffab71; background: #392820; }
+.shadowgo-theme .spinner { border-color: #49362e; border-top-color: #ff9d59; }
+
+@media (max-width: 800px) {
+  .shadowgo-theme .checkout-layout { grid-template-columns: 1fr; gap: 18px; }
+  .shadowgo-theme .checkout-header { margin-bottom: 22px; }
+  .shadowgo-theme .app-store-link { display: inline-flex; }
+  .shadowgo-artwork { margin-top: 14px; }
+}
+
+@media (max-width: 520px) {
+  .shadowgo-artwork { display: none; }
+  .shadowgo-intro { margin-bottom: 14px; }
+  .shadowgo-intro h1 { font-size: 28px; }
+  .shadowgo-theme .intro-offer { margin-top: 10px; }
+  .shadowgo-theme .app-store-link { margin-top: 10px; }
+}
