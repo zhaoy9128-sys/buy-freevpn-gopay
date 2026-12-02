@@ -5,8 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v3.css">
-  <script defer src="{{.Prefix}}/assets/console-v3.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v4.css">
+  <script defer src="{{.Prefix}}/assets/console-v4.js"></script>
 </head>
 {{end}}
 
@@ -107,17 +107,17 @@
       {{if eq .View "orders"}}
 <section class="panel" id="orders">
         <div class="panel-heading">
-          <div><h2>订单</h2><p>查看购买来源和支付状态。</p></div>
+          <div><h2>订单</h2><p>查看购买来源和支付状态，时间均为北京时间（UTC+8）。</p></div>
 {{template "list-search" .}}
         </div>
         <div class="table-scroll" tabindex="0" aria-label="订单列表">
-          <table><thead><tr><th>订单</th><th>商品</th><th>客户</th><th>金额</th><th>支付方式</th><th>状态</th></tr></thead>
+          <table><thead><tr><th>订单</th><th>商品</th><th>客户</th><th>金额</th><th>支付方式</th><th>下单时间</th><th>付款时间</th><th>状态</th></tr></thead>
           <tbody>{{range .Orders}}<tr>
             <td><strong>#{{.ID}}</strong><small>{{if .Legacy}}历史订单{{else if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
             <td>{{.Name}}</td><td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
-            <td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{methodLabel .Method}}</td>
-            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td>
-          </tr>{{else}}<tr><td class="empty" colspan="6">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
+            <td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{methodLabel .Method}}</td>
+            <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td>
+          </tr>{{else}}<tr><td class="empty" colspan="8">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
         </div>
       {{template "pagination" .}}
 </section>
@@ -151,14 +151,14 @@
               <label>周期<select name="period"><option value="week" {{if eq .Period "week"}}selected{{end}}>周</option><option value="month" {{if eq .Period "month"}}selected{{end}}>月</option><option value="year" {{if eq .Period "year"}}selected{{end}}>年</option></select></label>
               <label>间隔<input name="interval" type="number" min="1" value="{{.Interval}}" required></label>
               <label>价格（最小货币单位）<input name="amount" type="number" min="1" value="{{.Amount}}" required></label>
-              <label class="checkbox"><input name="active" value="1" type="checkbox" {{if .Active}}checked{{end}}> 启用</label><button class="button" type="submit">保存套餐</button>
+              <label>订阅首期优惠（%）<input name="first_discount_percent" type="number" min="0" max="99" value="{{.FirstDiscount}}" required><small>0 不优惠；30 表示首期减 30%，后续按原价续费。</small></label><label class="checkbox"><input name="active" value="1" type="checkbox" {{if .Active}}checked{{end}}> 启用</label><button class="button" type="submit">保存套餐</button>
             </form>
             {{if and $p.Active .Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web&amp;subscribe=1&amp;scheme_id={{.Scheme}}">官网订阅 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app&amp;subscribe=1&amp;scheme_id={{.Scheme}}">App 订阅 ↗</a></p>{{end}}
             {{end}}
             <details class="add-product"><summary>＋ 新增套餐</summary>
             <form class="field-grid" action="{{.Prefix}}/admin/plan" method="post">
               {{template "return-fields" .}}<input name="id" type="hidden" value="{{$p.ID}}">
-              <label>套餐 ID<input name="scheme" required></label><label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
+              <label>订阅首期优惠（%）<input name="first_discount_percent" type="number" min="0" max="99" value="0" required></label><label>套餐 ID<input name="scheme" required></label><label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
               <label>间隔（季度填 3 月）<input name="interval" type="number" min="1" value="1" required></label><label>价格（最小货币单位）<input name="amount" type="number" min="1" required></label>
               <label class="checkbox"><input name="active" type="checkbox" value="1" checked>启用</label><button class="button" type="submit">新增套餐</button>
             </form></details>
@@ -170,7 +170,7 @@
         <div class="table-scroll"><table><thead><tr><th>商品</th><th>Slug</th><th>价格</th><th>状态</th><th>操作</th></tr></thead><tbody>
         {{range .Products}}<tr>
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
-          <td>{{.Slug}}</td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
+          <td>{{.Slug}}</td><td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></td>
         </tr>{{else}}<tr><td class="empty" colspan="5">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>

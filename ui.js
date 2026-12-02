@@ -5,9 +5,16 @@ if (checkout) {
     const updateSummary = () => {
       const selected = plan.selectedOptions[0];
       const amount = selected?.dataset.amount;
-      document.querySelectorAll('[data-price]').forEach(node => {
-        node.textContent = amount ? `${checkout.dataset.currency} ${(Number(amount) / 100).toFixed(2)}` : '—';
-      });
+      const percent = Number(selected?.dataset.discount || 0);
+      const savings = Math.round(Number(amount || 0) * percent / 100);
+      const total = Number(amount || 0) - savings;
+      const money = value => `${checkout.dataset.currency} ${(value / 100).toFixed(2)}`;
+      document.querySelectorAll('[data-price], [data-offer-price]').forEach(node => { node.textContent = amount ? money(total) : '—'; });
+      document.querySelectorAll('[data-regular-price]').forEach(node => { node.textContent = amount ? money(Number(amount)) : '—'; });
+      document.querySelectorAll('[data-savings]').forEach(node => { node.textContent = `−${money(savings)}`; });
+      document.querySelectorAll('[data-discount-percent]').forEach(node => { node.textContent = String(percent); });
+      document.querySelectorAll('[data-discount-row], [data-discount-banner]').forEach(node => { node.hidden = !percent || !amount; });
+      document.querySelectorAll('[data-renewal-cycle]').forEach(node => { node.textContent = selected?.dataset.cycle?.toLowerCase() || 'at your selected interval'; });
       document.querySelectorAll('[data-summary-cycle]').forEach(node => {
         node.textContent = selected?.dataset.cycle || 'Select a billing cycle';
       });

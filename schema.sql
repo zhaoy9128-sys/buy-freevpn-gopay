@@ -119,6 +119,15 @@ CREATE TABLE IF NOT EXISTS device_accounts (
 CREATE INDEX IF NOT EXISTS device_accounts_next
     ON device_accounts(next_at) WHERE status IN ('queued','sending');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS test_mode boolean NOT NULL DEFAULT true;
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0 CHECK(first_discount_percent BETWEEN 0 AND 99);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS recurring_amount bigint NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS discount_coupons (
+    test_mode boolean NOT NULL,
+    percent integer NOT NULL CHECK(percent BETWEEN 1 AND 99),
+    coupon_id text NOT NULL,
+    PRIMARY KEY(test_mode,percent)
+);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS legacy_key_hash text NOT NULL DEFAULT '';
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS stripe_schedule text;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_amount bigint;

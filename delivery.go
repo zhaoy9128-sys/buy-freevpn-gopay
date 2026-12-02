@@ -106,6 +106,13 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 	total := fmt.Sprintf("%d.%02d", o.Amount/100, o.Amount%100)
 	items := map[string]any{"product_slug": o.Slug, "variation_slug": "", "quantity": 1, "total": total}
 	ord := map[string]any{"order_id": o.ID, "order_number": num, "status": "completed", "currency": strings.ToUpper(o.Currency), "total": total, "transaction_id": o.Payment, "purchase_type": mode, "is_subscription": sub, "is_renewal": o.Renewal, "subscription_id": o.SubscriptionID, "date_paid": paid}
+	if sub && o.RecurringAmount > 0 {
+		ord["recurring_total"] = fmt.Sprintf("%d.%02d", o.RecurringAmount/100, o.RecurringAmount%100)
+		if !o.Renewal && o.FirstDiscount > 0 {
+			savings := o.RecurringAmount - o.Amount
+			ord["first_discount_percent"], ord["discount_total"] = o.FirstDiscount, fmt.Sprintf("%d.%02d", savings/100, savings%100)
+		}
+	}
 	payload := map[string]any{"event": "woocommerce_order_paid", "order": ord, "items": []any{items}}
 	client := a.hc
 	if dest == "website" {

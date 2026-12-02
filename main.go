@@ -64,10 +64,14 @@ type plan struct {
 	Active         bool
 	Scheme, Period string
 	Interval       int
+	FirstDiscount  int
 	Amount         int64
 }
 
 type order struct {
+	CreatedAt                                                                           time.Time
+	FirstDiscount                                                                       int
+	RecurringAmount                                                                     int64
 	LegacyKeyHash                                                                       string
 	ID, ProductID, Amount, SubscriptionID                                               int64
 	Key, Slug, Name, Image, Currency, Source, Email, UserID, Device, Origin, ExternalID string
@@ -78,10 +82,10 @@ type order struct {
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt)
 	return
 }
 
@@ -131,10 +135,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.withStripe("active", (*app).health))
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
-	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v4.css", asset("text/css; charset=UTF-8", css))
-	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v4.js", asset("application/javascript; charset=UTF-8", js))
-	mux.HandleFunc("GET "+a.prefix+"/assets/console-v3.css", asset("text/css; charset=UTF-8", consoleCSS))
-	mux.HandleFunc("GET "+a.prefix+"/assets/console-v3.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v4.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v4.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
@@ -167,6 +171,7 @@ func main() {
 
 func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
+		"adminTime":       adminTime,
 		"checkoutBrand":   checkoutBrand,
 		"billingCycle":    billingCycle,
 		"checkoutDisplay": checkoutDisplay,
@@ -253,14 +258,14 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 
 func (a *app) getProduct(ctx context.Context, slug string) (product, error) {
 	var p product
-	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE (p.slug=$1 OR p.id=(SELECT product_id FROM product_slug_aliases WHERE slug=$1)) AND p.active ORDER BY s.scheme", slug)
+	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0),coalesce(s.first_discount_percent,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE (p.slug=$1 OR p.id=(SELECT product_id FROM product_slug_aliases WHERE slug=$1)) AND p.active ORDER BY s.scheme", slug)
 	if err != nil {
 		return p, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var pl plan
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.FirstDiscount); err != nil {
 			return p, err
 		}
 		if pl.Scheme != "" {
@@ -325,6 +330,9 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subscribe := q.Get("subscribe")
+	if subscribe == "" && !p.OneTime {
+		subscribe = "1"
+	}
 	if subscribe != "" && subscribe != "0" && subscribe != "1" {
 		http.Error(w, "Invalid purchase type", 400)
 		return

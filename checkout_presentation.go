@@ -22,17 +22,25 @@ func checkoutDisplay(p product, subscribe bool, scheme string) map[string]any {
 	amount := p.Amount
 	cycle := "One-time payment"
 	selected := !subscribe
+	regular, discount := amount, 0
+	hasOffer := false
+	for _, pl := range p.Plans {
+		if pl.FirstDiscount > 0 {
+			hasOffer = true
+		}
+	}
 	if subscribe {
 		amount = 0
 		cycle = "Select a billing cycle"
 		for _, pl := range p.Plans {
 			if pl.Scheme == scheme || (scheme == "" && len(p.Plans) == 1) {
-				amount = pl.Amount
+				regular, discount = pl.Amount, pl.FirstDiscount
+				amount = firstPaymentAmount(pl.Amount, pl.FirstDiscount)
 				cycle = billingCycle(pl.Interval, pl.Period)
 				selected = true
 				break
 			}
 		}
 	}
-	return map[string]any{"Brand": checkoutBrand(p.Name), "Nexray": strings.HasPrefix(p.Slug, "nexrayvpn-"), "Amount": amount, "Cycle": cycle, "Selected": selected}
+	return map[string]any{"Brand": checkoutBrand(p.Name), "Nexray": strings.HasPrefix(p.Slug, "nexrayvpn-"), "Shadow": strings.HasPrefix(p.Slug, "shadowgovpn-"), "Amount": amount, "Cycle": cycle, "Selected": selected, "Regular": regular, "Discount": discount, "Savings": regular - amount, "HasOffer": subscribe && hasOffer}
 }

@@ -142,7 +142,8 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	case "1":
 		for _, pl := range p.Plans {
 			if pl.Scheme == v.Get("scheme_id") || (v.Get("scheme_id") == "" && len(p.Plans) == 1) {
-				o.Scheme, o.Period, o.Interval, o.Amount = pl.Scheme, pl.Period, pl.Interval, pl.Amount
+				o.Scheme, o.Period, o.Interval, o.RecurringAmount, o.FirstDiscount = pl.Scheme, pl.Period, pl.Interval, pl.Amount, pl.FirstDiscount
+				o.Amount = firstPaymentAmount(pl.Amount, pl.FirstDiscount)
 			}
 		}
 		if o.Period == "" {
@@ -159,7 +160,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox())
+	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox(), o.RecurringAmount, o.FirstDiscount)
 	if err != nil {
 		http.Error(w, "Unable to create order", 503)
 		return
@@ -216,6 +217,14 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	}
 	if o.Period != "" {
 		v.Set("mode", "subscription")
+		v.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(renewalAmount(o), 10))
+		if o.FirstDiscount > 0 {
+			coupon, err := a.firstPaymentCoupon(ctx, o.FirstDiscount)
+			if err != nil {
+				return session, err
+			}
+			v.Set("discounts[0][coupon]", coupon)
+		}
 		v.Set("line_items[0][price_data][recurring][interval]", o.Period)
 		v.Set("line_items[0][price_data][recurring][interval_count]", strconv.Itoa(o.Interval))
 		v.Set("subscription_data[metadata][gopay_order]", id)
@@ -479,7 +488,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 	if err != nil {
 		return err
 	}
-	if o.Period == "" || o.Amount != inv.AmountPaid || o.Currency != inv.Currency {
+	if !invoiceAmountMatches(o, inv, initial) {
 		return errors.New("invoice does not match order")
 	}
 	if migratedID != 0 {
@@ -500,7 +509,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_payment=$2,stripe_invoice=$3,status='completed',payment_method='stripe',paid_at=now(),subscription_id=$4 WHERE id=$1", id, inv.PaymentIntent, inv.ID, o.SubscriptionID)
 	} else {
-		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,external_checkout_id,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, o.Amount, o.Currency, o.Period, o.Interval).Scan(&o.ID)
+		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,external_checkout_id,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, inv.AmountPaid, o.Currency, o.Period, o.Interval).Scan(&o.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit()
 		}
@@ -508,6 +517,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 	if err != nil {
 		return err
 	}
+	o.Amount = inv.AmountPaid
 	if err = enqueueDeliveries(ctx, tx, o); err != nil {
 		return err
 	}

@@ -208,14 +208,14 @@ func (a *app) loadProductEditor(ctx context.Context, raw string, data map[string
 	if err = a.db.QueryRowContext(ctx, "SELECT id,slug,name,image,currency,amount,one_time,active FROM products WHERE id=$1", id).Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active); err != nil {
 		return err
 	}
-	rows, err := a.db.QueryContext(ctx, "SELECT scheme,period,interval_count,amount,active FROM plans WHERE product_id=$1 ORDER BY scheme", id)
+	rows, err := a.db.QueryContext(ctx, "SELECT scheme,period,interval_count,amount,active,first_discount_percent FROM plans WHERE product_id=$1 ORDER BY scheme", id)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var pl plan
-		if err = rows.Scan(&pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.Active); err != nil {
+		if err = rows.Scan(&pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.Active, &pl.FirstDiscount); err != nil {
 			return err
 		}
 		p.Plans = append(p.Plans, pl)
