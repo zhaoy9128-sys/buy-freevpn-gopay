@@ -37,6 +37,18 @@ CREATE TABLE IF NOT EXISTS product_slug_aliases (
     product_id bigint NOT NULL REFERENCES products(id)
 );
 CREATE INDEX IF NOT EXISTS product_slug_aliases_product ON product_slug_aliases(product_id);
+CREATE TABLE IF NOT EXISTS product_syncs (
+    product_id bigint PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+    version bigint NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sending','processed','failed')),
+    attempts integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT '',
+    synced_version bigint NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    last_synced_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS product_syncs_next ON product_syncs(next_at) WHERE status IN ('queued','sending','failed');
 CREATE TABLE IF NOT EXISTS websites (
     origin text PRIMARY KEY,
     callback text NOT NULL DEFAULT '',
@@ -136,3 +148,6 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_period text;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_interval integer;
 UPDATE deliveries AS d SET status='sandbox' FROM orders AS o
 WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.status='queued';
+INSERT INTO product_syncs(product_id)
+SELECT id FROM products
+ON CONFLICT(product_id) DO NOTHING;

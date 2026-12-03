@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v6.css">
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v7.css">
   <script defer src="{{.Prefix}}/assets/console-v5.js"></script>
 </head>
 {{end}}
@@ -141,12 +141,12 @@
 <section class="panel" id="products">
         {{if .Editor}}
         {{$p := .EditProduct}}
-        <div class="panel-heading"><div><h2>{{if $p.ID}}编辑商品{{else}}新增商品{{end}}</h2><p>修改商品信息和订阅套餐。</p></div><a class="button" href="{{.Return}}">返回列表</a></div>
+        <div class="panel-heading"><div><h2>{{if $p.ID}}编辑商品{{else}}新增商品{{end}}</h2><p>修改商品信息和订阅套餐。</p>{{if $p.ID}}<span class="pill {{catalogTone $p.SyncStatus}}">中台：{{catalogLabel $p.SyncStatus}}</span><small>版本 {{ $p.SyncVersion }} · 尝试 {{ $p.SyncAttempts }} 次 · 上次成功 {{adminTime $p.SyncAt}}</small>{{if $p.SyncResult}}<small class="catalog-result">{{ $p.SyncResult }}</small>{{end}}{{end}}</div><a class="button" href="{{.Return}}">返回列表</a></div>
         <div class="panel-body">
           <form class="field-grid product-editor" action="{{.Prefix}}/admin/product" method="post" enctype="multipart/form-data">
             {{template "return-fields" .}}
             <input type="hidden" name="id" value="{{$p.ID}}">
-            <label>商品 Slug<input name="slug" value="{{$p.Slug}}" pattern="[a-z0-9][a-z0-9-]{0,127}" maxlength="128" required><small>小写字母、数字和连字符。修改后旧链接仍可用，新 Slug 需与中台套餐对应。</small></label>
+            <label>商品 Slug<input name="slug" value="{{$p.Slug}}" pattern="[a-z0-9][a-z0-9-]{0,127}" maxlength="128" required><small>使用 Slug 作为中台商品键。保存后自动同步，旧 Slug 链接仍可用。</small></label>
             <label>名称<input name="name" value="{{$p.Name}}" maxlength="190" required></label>
             <div class="featured-image"><span>特色图片</span>{{if $p.Image}}<img src="{{$p.Image}}" alt="当前商品特色图片" width="88" height="88">{{end}}<label>上传新图片<input name="featured_image" type="file" accept="image/png,image/jpeg"><small>PNG 或 JPEG，最大 2 MB。上传后点击「保存商品」生效。</small></label><label>图片链接<input name="image" value="{{$p.Image}}" type="url" maxlength="512"><small>也可填写 HTTPS 图片链接；如同时上传，以上传图片为准。清空链接并保存可移除图片。</small></label></div>
             <label>币种<input name="currency" value="{{$p.Currency}}" required></label>
@@ -181,12 +181,13 @@
         {{else}}
         <div class="panel-heading"><div><h2>商品与套餐</h2><p>选择商品进入编辑页。</p></div><a class="button primary" href="{{.Return}}&amp;edit=new">＋ 新增商品</a></div>
         {{template "list-search" .}}
-        <div class="table-scroll"><table><thead><tr><th>商品</th><th>Slug</th><th>价格</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        <div class="table-scroll"><table><thead><tr><th>商品</th><th>Slug</th><th>价格</th><th>状态</th><th>中台同步</th><th>操作</th></tr></thead><tbody>
         {{range .Products}}<tr>
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
+          <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
           <td><a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></td>
-        </tr>{{else}}<tr><td class="empty" colspan="5">没有匹配的商品。</td></tr>{{end}}
+        </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}
         {{end}}

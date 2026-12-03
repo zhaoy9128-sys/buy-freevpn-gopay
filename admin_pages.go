@@ -132,8 +132,8 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			"SELECT " + orderFields,
 		},
 		"products": {
-			"FROM products WHERE ($1='' OR position(lower($1) in lower(name))>0 OR position(lower($1) in lower(slug))>0)",
-			"SELECT id,slug,name,image,currency,amount,one_time,active",
+			"FROM products p LEFT JOIN product_syncs cs ON cs.product_id=p.id WHERE ($1='' OR position(lower($1) in lower(p.name))>0 OR position(lower($1) in lower(p.slug))>0)",
+			"SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(cs.status,'never'),coalesce(cs.attempts,0),coalesce(cs.last_result,''),coalesce(cs.version,0),cs.last_synced_at",
 		},
 		"subscriptions": {
 			"FROM subscriptions WHERE ($1='' OR id::text=$1 OR initial_order_id::text=$1 OR status=$1)",
@@ -201,7 +201,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		switch view {
 		case "products":
 			var p product
-			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active)
+			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &p.SyncStatus, &p.SyncAttempts, &p.SyncResult, &p.SyncVersion, &p.SyncAt)
 			products = append(products, p)
 		case "orders":
 			var o order
@@ -248,7 +248,10 @@ func (a *app) loadProductEditor(ctx context.Context, raw string, data map[string
 		return sql.ErrNoRows
 	}
 	var p product
-	if err = a.db.QueryRowContext(ctx, "SELECT id,slug,name,image,currency,amount,one_time,active FROM products WHERE id=$1", id).Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active); err != nil {
+	if err = a.db.QueryRowContext(ctx, `SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,
+		coalesce(cs.status,'never'),coalesce(cs.last_result,''),coalesce(cs.attempts,0),coalesce(cs.version,0),cs.last_synced_at
+		FROM products p LEFT JOIN product_syncs cs ON cs.product_id=p.id WHERE p.id=$1`, id).
+		Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &p.SyncStatus, &p.SyncResult, &p.SyncAttempts, &p.SyncVersion, &p.SyncAt); err != nil {
 		return err
 	}
 	rows, err := a.db.QueryContext(ctx, "SELECT scheme,period,interval_count,amount,active,first_discount_percent FROM plans WHERE product_id=$1 ORDER BY scheme", id)

@@ -72,7 +72,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 	data := map[string]any{
 		"View": "products", "Prefix": "", "AdminUser": "manager@example.com",
 		"Products": []product{
-			{ID: 1326, Slug: "shadowgovpn-vip-month", Name: "ShadowGoVPN-VIP-Month", Currency: "usd", Amount: 899, Active: true},
+			{ID: 1326, Slug: "shadowgovpn-vip-month", Name: "ShadowGoVPN-VIP-Month", Currency: "usd", Amount: 899, Active: true, SyncStatus: "failed", SyncResult: "catalog notification HTTP 503", SyncAttempts: 8, SyncVersion: 3},
 			{ID: 1325, Slug: "shadowgovpn-vip-week", Name: "ShadowGoVPN-VIP-Week", Currency: "usd", Amount: 299, Active: true},
 			{ID: 1322, Slug: "nexrayvpn-svip-year", Name: "NexrayVPN-SVIP-Year", Currency: "usd", Amount: 4999, Active: true},
 		},
@@ -87,6 +87,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 	for _, value := range []string{
 		"ShadowGoVPN-VIP-Month", "ShadowGoVPN-VIP-Week", "NexrayVPN-SVIP-Year",
 		"共 18 条", "第 1 / 2 页", "rel=\"next\"", "<svg viewBox=\"0 0 24 24\"",
+		"中台同步", "同步失败", "catalog notification HTTP 503", "重试同步",
 	} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product list omitted %q", value)

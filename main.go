@@ -64,6 +64,10 @@ type product struct {
 	Amount                      int64
 	OneTime, Active             bool
 	Plans                       []plan
+	SyncStatus, SyncResult      string
+	SyncAttempts                int
+	SyncVersion                 int64
+	SyncAt                      sql.NullTime
 }
 
 type plan struct {
@@ -146,6 +150,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.css", asset("text/css; charset=UTF-8", shadowGoCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.jpg", asset("image/jpeg", shadowGoArtwork))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
@@ -161,11 +166,13 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/payments", a.admin(a.savePaymentSettings))
 	mux.HandleFunc("POST "+a.prefix+"/admin/product", a.admin(a.saveProduct))
 	mux.HandleFunc("POST "+a.prefix+"/admin/plan", a.admin(a.savePlan))
+	mux.HandleFunc("POST "+a.prefix+"/admin/catalog/retry", a.admin(a.retryCatalogSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/site", a.admin(a.saveWebsite))
 	mux.HandleFunc("POST "+a.prefix+"/admin/retry", a.admin(a.retryDelivery))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runDeliveries()
+		go a.runCatalogSyncs()
 		go a.runRegistrations()
 	}
 	addr := os.Getenv("GOPAY_LISTEN")
@@ -188,6 +195,8 @@ func newTemplates() *template.Template {
 		"upper":           strings.ToUpper,
 		"statusLabel":     adminStatusLabel,
 		"statusTone":      adminStatusTone,
+		"catalogLabel":    catalogStatusLabel,
+		"catalogTone":     catalogStatusTone,
 		"periodLabel":     adminPeriodLabel,
 		"methodLabel":     adminMethodLabel,
 	}).Parse(ui))

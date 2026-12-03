@@ -356,6 +356,7 @@ td { color: #24384e; }
 .payment-log-table td:nth-child(5), .payment-log-table td:nth-child(6), .payment-log-table td:nth-child(7) { min-width: 145px; }
 .payment-log-table td:last-child { min-width: 205px; }
 .payment-log-table td:last-child small { font-variant-numeric: tabular-nums; }
+.catalog-result { max-width: 280px; overflow-wrap: anywhere; }
 
 @media (max-width: 880px) {
   .app-shell { grid-template-columns: 184px minmax(0, 1fr); }

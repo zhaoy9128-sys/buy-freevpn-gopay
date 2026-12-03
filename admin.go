@@ -197,7 +197,7 @@ func (a *app) saveProduct(w http.ResponseWriter, r *http.Request) {
 		image = a.base + "/media/products/" + key
 	}
 	if id == 0 {
-		_, err = tx.ExecContext(ctx, "INSERT INTO products(slug,name,image,currency,amount,one_time,active) VALUES($1,$2,$3,$4,$5,$6,$7)", slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")
+		err = tx.QueryRowContext(ctx, "INSERT INTO products(slug,name,image,currency,amount,one_time,active) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1").Scan(&id)
 	} else {
 		if oldSlug != slug {
 			_, err = tx.ExecContext(ctx, "INSERT INTO product_slug_aliases(slug,product_id) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING", oldSlug, id)
@@ -208,6 +208,9 @@ func (a *app) saveProduct(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			_, err = tx.ExecContext(ctx, "UPDATE products SET slug=$2,name=$3,image=$4,currency=$5,amount=$6,one_time=$7,active=$8 WHERE id=$1", id, slug, name, image, currency, amount, v.Get("one_time") == "1", v.Get("active") == "1")
 		}
+	}
+	if err == nil {
+		err = enqueueProductSync(ctx, tx, id)
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES('save product',$1)", strconv.FormatInt(id, 10)+": "+oldSlug+" -> "+slug)
@@ -301,6 +304,14 @@ func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, que
 	if _, err = tx.ExecContext(ctx, query, args...); err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES($1,$2)", action, detail)
 	}
+	if err == nil && action == "save plan" {
+		productID, parseErr := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
+		if parseErr != nil {
+			err = parseErr
+		} else {
+			err = enqueueProductSync(ctx, tx, productID)
+		}
+	}
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -311,7 +322,7 @@ func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, que
 	}
 	section := map[string]string{
 		"save product": "products", "save plan": "products", "save website": "sites",
-		"retry delivery": "deliveries", "cancel subscription at period end": "subscriptions",
+		"retry delivery": "deliveries", "retry catalog sync": "products", "cancel subscription at period end": "subscriptions",
 	}[action]
 	if action == "save plan" {
 		target, _ := url.Parse(a.adminReturn(r, "products"))
