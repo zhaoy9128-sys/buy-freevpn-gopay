@@ -138,7 +138,8 @@ func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
 		test, legacy, applies  bool
 		want                   string
 	}{
-		{"test order", "completed", "", true, false, true, "沙盒隔离"},
+		{"test order", "completed", "sandbox", true, false, true, "沙盒隔离"},
+		{"queued test order", "completed", "queued", true, false, true, "沙盒 · 待发送"},
 		{"not paid", "pending", "", false, false, true, "待付款"},
 		{"failed payment", "failed", "", false, false, true, "未付款"},
 		{"no website callback", "completed", "", false, false, false, "不适用"},
@@ -163,6 +164,9 @@ func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
 	}
 	if label, _ := paymentDeliveryState("completed", false, false, "processed", true, "回传成功"); label != "回传成功" {
 		t.Fatalf("confirmed website callback showed %q", label)
+	}
+	if label, _ := paymentDeliveryState("completed", true, false, "processed", true, "推送成功"); label != "沙盒推送成功" {
+		t.Fatalf("confirmed sandbox delivery showed %q", label)
 	}
 }
 

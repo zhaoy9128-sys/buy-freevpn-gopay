@@ -299,20 +299,11 @@ func (a *app) stripeReturn(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND stripe_session=$2 AND test_mode=$3 AND NOT legacy", key, id, a.isSandbox()))
+	var matched int
+	err := a.db.QueryRowContext(r.Context(), "SELECT 1 FROM orders WHERE checkout_key=$1 AND stripe_session=$2 AND test_mode=$3 AND NOT legacy", key, id, a.isSandbox()).Scan(&matched)
 	if err != nil {
 		http.NotFound(w, r)
 		return
-	}
-	// Webhooks deliver the authoritative result. The return lookup is bounded so
-	// a slow gateway does not prevent the customer from seeing their order.
-	if a.ready() && o.Status == "pending" && o.Period == "" {
-		ctx, cancel := context.WithTimeout(r.Context(), 1200*time.Millisecond)
-		var s stripeSession
-		if a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(id), nil, "", &s) == nil && s.PaymentStatus == "paid" {
-			_ = a.finishOneTime(ctx, s)
-		}
-		cancel()
 	}
 	http.Redirect(w, r, a.receiptURL(key), http.StatusSeeOther)
 }

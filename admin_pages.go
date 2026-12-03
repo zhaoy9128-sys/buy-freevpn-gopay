@@ -28,14 +28,20 @@ func paymentDeliveryState(orderStatus string, testMode bool, legacy bool, delive
 		}
 		return "待付款", "gray"
 	}
-	if testMode {
+	if testMode && deliveryStatus == "sandbox" {
 		return "沙盒隔离", "violet"
 	}
 	if deliveryStatus == "" {
 		return "未排队", "gray"
 	}
 	if deliveryStatus == "processed" || deliveryStatus == "duplicate" {
+		if testMode {
+			return "沙盒推送成功", "violet"
+		}
 		return successLabel, "green"
+	}
+	if testMode {
+		return "沙盒 · " + adminStatusLabel(deliveryStatus), adminStatusTone(deliveryStatus)
 	}
 	return adminStatusLabel(deliveryStatus), adminStatusTone(deliveryStatus)
 }

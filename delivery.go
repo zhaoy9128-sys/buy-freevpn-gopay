@@ -29,7 +29,7 @@ func enqueueDeliveries(ctx context.Context, tx *sql.Tx, o order) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO deliveries(order_id,destination,status) SELECT id,'middleware',CASE WHEN test_mode THEN 'sandbox' ELSE 'queued' END FROM orders WHERE id=$1 ON CONFLICT DO NOTHING", o.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO deliveries(order_id,destination,status) SELECT id,'middleware','queued' FROM orders WHERE id=$1 ON CONFLICT DO NOTHING", o.ID); err != nil {
 		return err
 	}
 	if o.Source == "web" && o.Origin != "" {
@@ -58,7 +58,7 @@ func (a *app) deliverNext() bool {
 	var id int64
 	var attempt int
 	var destination string
-	err := a.db.QueryRowContext(ctx, "WITH next AS (SELECT d.order_id,d.destination FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE NOT o.test_mode AND NOT o.legacy AND d.status IN ('queued','sending') AND d.next_at<=now() ORDER BY d.next_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE deliveries d SET attempts=d.attempts+1,status='sending',next_at=now()+interval '45 seconds' FROM next n WHERE d.order_id=n.order_id AND d.destination=n.destination RETURNING d.order_id,d.destination,d.attempts").Scan(&id, &destination, &attempt)
+	err := a.db.QueryRowContext(ctx, "WITH next AS (SELECT d.order_id,d.destination FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE (d.destination='middleware' OR NOT o.test_mode) AND NOT o.legacy AND d.status IN ('queued','sending') AND d.next_at<=now() ORDER BY d.next_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE deliveries d SET attempts=d.attempts+1,status='sending',next_at=now()+interval '45 seconds' FROM next n WHERE d.order_id=n.order_id AND d.destination=n.destination RETURNING d.order_id,d.destination,d.attempts").Scan(&id, &destination, &attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
@@ -106,6 +106,7 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 	total := fmt.Sprintf("%d.%02d", o.Amount/100, o.Amount%100)
 	items := map[string]any{"product_slug": o.Slug, "variation_slug": "", "quantity": 1, "total": total}
 	ord := map[string]any{"order_id": o.ID, "order_number": num, "status": "completed", "currency": strings.ToUpper(o.Currency), "total": total, "transaction_id": o.Payment, "purchase_type": mode, "is_subscription": sub, "is_renewal": o.Renewal, "subscription_id": o.SubscriptionID, "date_paid": paid}
+	ord["test_mode"] = o.TestMode
 	if sub && o.RecurringAmount > 0 {
 		ord["recurring_total"] = fmt.Sprintf("%d.%02d", o.RecurringAmount/100, o.RecurringAmount%100)
 		if !o.Renewal && o.FirstDiscount > 0 {
@@ -171,8 +172,9 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 	var ack struct {
 		Success bool
 		Data    struct {
-			Processed, Duplicate bool
-			LocalOrderID         any
+			Processed    bool `json:"processed"`
+			Duplicate    bool `json:"duplicate"`
+			LocalOrderID any  `json:"local_order_id"`
 		}
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ack) != nil {
