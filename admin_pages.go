@@ -15,9 +15,55 @@ type pagination struct {
 	Previous, Next                        string
 }
 
+func paymentDeliveryState(orderStatus string, testMode bool, legacy bool, deliveryStatus string, applicable bool, successLabel string) (string, string) {
+	if !applicable {
+		return "不适用", "gray"
+	}
+	if legacy {
+		return "历史未记录", "gray"
+	}
+	if orderStatus != "completed" {
+		if orderStatus == "failed" {
+			return "未付款", "gray"
+		}
+		return "待付款", "gray"
+	}
+	if testMode {
+		return "沙盒隔离", "violet"
+	}
+	if deliveryStatus == "" {
+		return "未排队", "gray"
+	}
+	if deliveryStatus == "processed" || deliveryStatus == "duplicate" {
+		return successLabel, "green"
+	}
+	return adminStatusLabel(deliveryStatus), adminStatusTone(deliveryStatus)
+}
+
+func paymentStripeState(status, reference string, legacy bool) (string, string) {
+	if legacy {
+		return "历史订单", "gray"
+	}
+	switch status {
+	case "completed":
+		return "已确认", "green"
+	case "pending":
+		if reference == "" {
+			return "未创建", "gray"
+		}
+		return "待付款", "amber"
+	case "processing":
+		return "待确认", "amber"
+	case "failed":
+		return "失败", "red"
+	default:
+		return adminStatusLabel(status), adminStatusTone(status)
+	}
+}
+
 func adminView(raw string) string {
 	switch raw {
-	case "orders", "products", "subscriptions", "deliveries", "sites", "payments":
+	case "orders", "products", "subscriptions", "deliveries", "payment_logs", "payments":
 		return raw
 	default:
 		return "overview"
@@ -91,9 +137,9 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			"FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE ($1='' OR d.order_id::text=$1 OR d.status=$1 OR d.destination=$1)",
 			"SELECT d.order_id,d.destination,d.status,d.attempts,d.last_result,o.legacy",
 		},
-		"sites": {
-			"FROM websites WHERE ($1='' OR position(lower($1) in lower(origin))>0)",
-			"SELECT origin,callback,token<>''",
+		"payment_logs": {
+			"FROM orders o LEFT JOIN deliveries m ON m.order_id=o.id AND m.destination='middleware' LEFT JOIN deliveries w ON w.order_id=o.id AND w.destination='website' WHERE ($1='' OR o.id::text=$1 OR position(lower($1) in lower(o.email))>0 OR position(lower($1) in lower(o.user_id))>0 OR position(lower($1) in lower(o.device_id))>0 OR position(lower($1) in lower(o.product_slug))>0 OR position(lower($1) in lower(o.origin))>0 OR position(lower($1) in lower(coalesce(o.stripe_payment,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_invoice,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_session,'')))>0)",
+			"SELECT o.id,o.product_slug,o.product_name,o.amount,o.currency,o.status,o.payment_method,o.source,o.email,o.user_id,o.device_id,o.origin,o.created_at,o.paid_at,o.renewal,o.test_mode,o.legacy,coalesce(nullif(o.stripe_payment,''),nullif(o.stripe_invoice,''),nullif(o.stripe_session,''),''),coalesce(m.status,''),coalesce(m.attempts,0),coalesce(m.last_result,''),coalesce(w.status,''),coalesce(w.attempts,0),coalesce(w.last_result,'')",
 		},
 	}
 	spec := queries[view]
@@ -128,11 +174,11 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ordering := "id DESC"
-	if view == "sites" {
-		ordering = "origin"
-	}
 	if view == "deliveries" {
 		ordering = "d.order_id DESC,d.destination"
+	}
+	if view == "payment_logs" {
+		ordering = "o.created_at DESC,o.id DESC"
 	}
 	rows, err := a.db.QueryContext(ctx, spec[1]+" "+spec[0]+" ORDER BY "+ordering+" LIMIT $2 OFFSET $3", query, size, (page-1)*size)
 	if err != nil {
@@ -144,7 +190,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	var orders []order
 	var subs []subscriptionRow
 	var deliveries []deliveryRow
-	var sites []websiteRow
+	var paymentLogs []paymentLogRow
 	for rows.Next() {
 		switch view {
 		case "products":
@@ -163,10 +209,14 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			var d deliveryRow
 			err = rows.Scan(&d.ID, &d.Destination, &d.Status, &d.Attempts, &d.Result, &d.Legacy)
 			deliveries = append(deliveries, d)
-		case "sites":
-			var s websiteRow
-			err = rows.Scan(&s.Origin, &s.Callback, &s.Configured)
-			sites = append(sites, s)
+		case "payment_logs":
+			var p paymentLogRow
+			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult)
+			p.StripeLabel, p.StripeTone = paymentStripeState(p.Status, p.StripeRef, p.Legacy)
+			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.MiddlewareStatus, true, "推送成功")
+			p.WebsiteApplicable = p.Source == "web" && p.Origin != ""
+			p.WebsiteLabel, p.WebsiteTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.WebsiteStatus, p.WebsiteApplicable, "回传成功")
+			paymentLogs = append(paymentLogs, p)
 		}
 		if err != nil {
 			http.Error(w, "暂时无法读取列表。", 503)
@@ -177,20 +227,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "暂时无法读取列表。", 503)
 		return
 	}
-	data["Products"], data["Orders"], data["Subscriptions"], data["Deliveries"], data["Websites"] = products, orders, subs, deliveries, sites
-	if view == "sites" && r.URL.Query().Has("edit") {
-		var site websiteRow
-		err = a.db.QueryRowContext(ctx, "SELECT origin,callback,token<>'' FROM websites WHERE origin=$1", r.URL.Query().Get("edit")).Scan(&site.Origin, &site.Callback, &site.Configured)
-		if errors.Is(err, sql.ErrNoRows) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			http.Error(w, "暂时无法读取官网配置。", 503)
-			return
-		}
-		data["EditSite"] = site
-	}
+	data["Products"], data["Orders"], data["Subscriptions"], data["Deliveries"], data["PaymentLogs"] = products, orders, subs, deliveries, paymentLogs
 	a.page(w, "admin", data)
 }
 

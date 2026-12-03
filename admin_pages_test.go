@@ -2,15 +2,17 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAdminViewsRenderOneSection(t *testing.T) {
 	tmpl := newTemplates()
-	for _, view := range []string{"overview", "orders", "products", "subscriptions", "deliveries", "sites"} {
+	for _, view := range []string{"overview", "orders", "products", "subscriptions", "deliveries", "payment_logs"} {
 		t.Run(view, func(t *testing.T) {
 			data := map[string]any{
 				"View": view, "Prefix": "", "AdminUser": "manager@example.com",
@@ -24,7 +26,11 @@ func TestAdminViewsRenderOneSection(t *testing.T) {
 			if n := strings.Count(out.String(), "<section "); n != 1 {
 				t.Fatalf("rendered %d sections", n)
 			}
-			if !strings.Contains(out.String(), `id="`+view+`"`) {
+			sectionID := view
+			if view == "payment_logs" {
+				sectionID = "payment-logs"
+			}
+			if !strings.Contains(out.String(), `id="`+sectionID+`"`) {
 				t.Fatal("wrong section")
 			}
 			if !strings.Contains(out.String(), `aria-current="page"`) {
@@ -88,6 +94,75 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 	}
 	if strings.Contains(body, "FirstDiscount") || strings.Contains(body, "RecurringAmount") {
 		t.Fatal("product table referenced order-only fields")
+	}
+}
+
+func TestPaymentLogRendersStripeAndDeliveryStates(t *testing.T) {
+	paidAt := time.Date(2026, 12, 3, 1, 2, 3, 0, time.UTC)
+	data := map[string]any{
+		"View": "payment_logs", "Prefix": "", "AdminUser": "manager@example.com",
+		"Pager":    pagination{Page: 1, Pages: 1, Size: 10, Total: 1, First: 1, Last: 1},
+		"PageSize": 10, "Return": "/admin/?view=payment_logs&page=1&size=10",
+		"PaymentLogs": []paymentLogRow{{
+			ID: 10000001, Amount: 209, Currency: "usd", Status: "completed", Source: "web",
+			Name: "ShadowGoVPN-VIP-Week", Slug: "shadowgovpn-vip-week", Email: "buyer@example.com",
+			StripeRef: "pi_test", StripeLabel: "已确认", StripeTone: "green", Method: "stripe",
+			MiddlewareLabel: "推送成功", MiddlewareTone: "green", MiddlewareAttempts: 1,
+			MiddlewareResult: "confirmed, middleware order 431",
+			WebsiteLabel:     "失败", WebsiteTone: "red", WebsiteAttempts: 3, WebsiteResult: "notification HTTP 500",
+			CreatedAt: paidAt, PaidAt: sql.NullTime{Time: paidAt, Valid: true},
+		}},
+	}
+	var out bytes.Buffer
+	if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
+		t.Fatal(err)
+	}
+	body := out.String()
+	for _, value := range []string{
+		"支付日志", "Stripe 付款", "中台 V3", "官网回传", "已确认", "推送成功",
+		"confirmed, middleware order 431", "notification HTTP 500",
+		"2026-12-03 09:02:03",
+	} {
+		if !strings.Contains(body, value) {
+			t.Fatalf("payment log omitted %q", value)
+		}
+	}
+	if strings.Contains(body, "来源官网</a>") {
+		t.Fatal("source-site page is still in the sidebar")
+	}
+}
+
+func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, delivery string
+		test, legacy, applies  bool
+		want                   string
+	}{
+		{"test order", "completed", "", true, false, true, "沙盒隔离"},
+		{"not paid", "pending", "", false, false, true, "待付款"},
+		{"failed payment", "failed", "", false, false, true, "未付款"},
+		{"no website callback", "completed", "", false, false, false, "不适用"},
+		{"legacy delivery", "completed", "", false, true, true, "历史未记录"},
+		{"failed delivery", "completed", "failed", false, false, true, "失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			label, _ := paymentDeliveryState(tc.status, tc.test, tc.legacy, tc.delivery, tc.applies, "推送成功")
+			if label != tc.want {
+				t.Fatalf("got %q, want %q", label, tc.want)
+			}
+		})
+	}
+	if label, _ := paymentStripeState("pending", "", false); label != "未创建" {
+		t.Fatalf("missing Stripe session showed %q", label)
+	}
+	if label, _ := paymentStripeState("pending", "cs_test_123", false); label != "待付款" {
+		t.Fatalf("open Stripe session showed %q", label)
+	}
+	if label, _ := paymentDeliveryState("completed", false, false, "processed", true, "推送成功"); label != "推送成功" {
+		t.Fatalf("confirmed middleware delivery showed %q", label)
+	}
+	if label, _ := paymentDeliveryState("completed", false, false, "processed", true, "回传成功"); label != "回传成功" {
+		t.Fatalf("confirmed website callback showed %q", label)
 	}
 }
 

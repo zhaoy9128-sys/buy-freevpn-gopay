@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type subscriptionRow struct {
@@ -25,9 +26,19 @@ type deliveryRow struct {
 	Legacy                      bool
 }
 
-type websiteRow struct {
-	Origin, Callback string
-	Configured       bool
+type paymentLogRow struct {
+	ID, Amount                                   int64
+	CreatedAt                                    time.Time
+	PaidAt                                       sql.NullTime
+	Slug, Name, Currency, Status, Method         string
+	Source, Email, UserID, Device, Origin        string
+	StripeRef, StripeLabel, StripeTone           string
+	MiddlewareStatus, MiddlewareResult           string
+	MiddlewareLabel, MiddlewareTone              string
+	WebsiteStatus, WebsiteResult                 string
+	WebsiteLabel, WebsiteTone                    string
+	MiddlewareAttempts, WebsiteAttempts          int
+	Renewal, TestMode, Legacy, WebsiteApplicable bool
 }
 
 type adminMetrics struct {
