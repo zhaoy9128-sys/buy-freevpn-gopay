@@ -62,6 +62,35 @@ func TestProductEditorKeepsIDAndAllowsSlug(t *testing.T) {
 	}
 }
 
+func TestProductListRendersEveryProductAndPagination(t *testing.T) {
+	data := map[string]any{
+		"View": "products", "Prefix": "", "AdminUser": "manager@example.com",
+		"Products": []product{
+			{ID: 1326, Slug: "shadowgovpn-vip-month", Name: "ShadowGoVPN-VIP-Month", Currency: "usd", Amount: 899, Active: true},
+			{ID: 1325, Slug: "shadowgovpn-vip-week", Name: "ShadowGoVPN-VIP-Week", Currency: "usd", Amount: 299, Active: true},
+			{ID: 1322, Slug: "nexrayvpn-svip-year", Name: "NexrayVPN-SVIP-Year", Currency: "usd", Amount: 4999, Active: true},
+		},
+		"Pager":    pagination{Page: 1, Pages: 2, Size: 10, Total: 18, First: 1, Last: 10, Next: "/admin/?view=products&page=2&size=10"},
+		"PageSize": 10, "Return": "/admin/?view=products&page=1&size=10",
+	}
+	var out bytes.Buffer
+	if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
+		t.Fatal(err)
+	}
+	body := out.String()
+	for _, value := range []string{
+		"ShadowGoVPN-VIP-Month", "ShadowGoVPN-VIP-Week", "NexrayVPN-SVIP-Year",
+		"共 18 条", "第 1 / 2 页", "rel=\"next\"", "<svg viewBox=\"0 0 24 24\"",
+	} {
+		if !strings.Contains(body, value) {
+			t.Fatalf("product list omitted %q", value)
+		}
+	}
+	if strings.Contains(body, "FirstDiscount") || strings.Contains(body, "RecurringAmount") {
+		t.Fatal("product table referenced order-only fields")
+	}
+}
+
 func TestAdminReturnRejectsExternalAndKeepsList(t *testing.T) {
 	a := &app{}
 	for _, target := range []string{"https://bad.example/admin/?view=products", "//bad.example/admin/?view=products", "/other/?view=products"} {
