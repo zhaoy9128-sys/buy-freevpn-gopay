@@ -184,6 +184,9 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 		return "confirmed", nil
 	}
 	if dest == "middleware" && (ack.Data.Processed || ack.Data.Duplicate) {
+		if ack.Data.LocalOrderID == nil {
+			return "confirmed by middleware", nil
+		}
 		return fmt.Sprintf("confirmed, middleware order %v", ack.Data.LocalOrderID), nil
 	}
 	return "", errors.New("receiver did not confirm payment")

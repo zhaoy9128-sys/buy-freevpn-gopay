@@ -33,7 +33,7 @@ func TestSandboxMiddlewarePushUsesV3AuthAndTestFlag(t *testing.T) {
 			t.Error("sandbox push did not mark the order as a test")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true,"data":{"processed":true,"local_order_id":742}}`))
+		_, _ = w.Write([]byte(`{"success":true,"data":{"processed":true}}`))
 	}))
 	defer server.Close()
 	t.Setenv("GOPAY_V3_ORIGIN", server.URL)
@@ -49,7 +49,7 @@ func TestSandboxMiddlewarePushUsesV3AuthAndTestFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send sandbox paid order: %v", err)
 	}
-	if result != "confirmed, middleware order 742" {
+	if result != "confirmed by middleware" {
 		t.Fatalf("got result %q", result)
 	}
 }
