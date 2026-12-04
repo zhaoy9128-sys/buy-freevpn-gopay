@@ -398,6 +398,8 @@ func (a *app) webhook(w http.ResponseWriter, r *http.Request) {
 				err = a.updateSubscription(ctx, current)
 			}
 		}
+	case "refund.created", "refund.updated", "refund.failed", "charge.refund.updated":
+		err = a.handleRefundEvent(ctx, e.Data.Object)
 	}
 	if err == nil {
 		_, err = a.db.ExecContext(ctx, "INSERT INTO events(id,event_type) VALUES($1,$2) ON CONFLICT DO NOTHING", e.ID, e.Type)

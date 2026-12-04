@@ -142,6 +142,21 @@ CREATE TABLE IF NOT EXISTS device_accounts (
 CREATE INDEX IF NOT EXISTS device_accounts_next
     ON device_accounts(next_at) WHERE status IN ('queued','sending');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS test_mode boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS order_refunds (
+    stripe_refund text PRIMARY KEY,
+    order_id bigint NOT NULL REFERENCES orders(id),
+    amount bigint NOT NULL CHECK (amount > 0),
+    status text NOT NULL,
+    observed_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    version bigint NOT NULL DEFAULT 1,
+    sync_status text NOT NULL CHECK (sync_status IN ('queued','sending','processed','failed','sandbox')),
+    attempts integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS order_refunds_order ON order_refunds(order_id);
+CREATE INDEX IF NOT EXISTS order_refunds_next ON order_refunds(next_at) WHERE sync_status IN ('queued','sending');
 ALTER TABLE plans ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0 CHECK(first_discount_percent BETWEEN 0 AND 99);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS recurring_amount bigint NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0;

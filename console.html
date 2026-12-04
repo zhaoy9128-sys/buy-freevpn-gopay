@@ -41,6 +41,7 @@
       <div class="login-form-wrap">
         <h1>登录后台</h1>
         <form method="post" action="{{.Prefix}}/admin/login">
+          {{if .RefundOrder}}<input type="hidden" name="refund_order" value="{{.RefundOrder}}">{{end}}
           {{if .LoginError}}<p class="form-error" role="alert">{{.LoginError}}</p>{{end}}
           <label for="username">用户名</label>
           <input id="username" name="username" autocomplete="username" placeholder="请输入用户名" required maxlength="64">
@@ -97,7 +98,7 @@
   <label>Webhook 签名密钥<input type="password" name="webhook_secret" placeholder="{{.WebhookMask}}" maxlength="512" autocomplete="new-password"><small>whsec_ 开头；在 Stripe 的 Webhook 端点中获取。留空保留原值。</small></label>
   <label>Publishable Key（选填）<input name="publishable_key" value="{{.Publishable}}" maxlength="512" autocomplete="off"><small>当前使用 Stripe 托管结账，无需此项也能付款。</small></label>
   <label>Webhook 通知地址<input value="{{.WebhookURL}}" readonly><small>两个环境分别在 Stripe 配置此地址及相应签名密钥。</small></label>
-  <p class="settings-help">监听：checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.async_payment_failed、checkout.session.expired、invoice.paid、customer.subscription.updated、customer.subscription.deleted。</p>
+  <p class="settings-help">监听：checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.async_payment_failed、checkout.session.expired、invoice.paid、customer.subscription.updated、customer.subscription.deleted、refund.created、refund.updated、refund.failed。</p>
   <button class="button" type="submit">保存{{if eq .Mode "live"}}正式{{else}}沙盒{{end}}密钥</button>
  </form>{{end}}
  </div>
@@ -130,10 +131,42 @@
             <td><strong>#{{.ID}}</strong><small>{{if .Legacy}}历史订单{{else if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
             <td>{{.Name}}</td><td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
             <td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{methodLabel .Method}}</td>
-            <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td>
+            <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if and (not .Legacy) (eq .Status "completed") (canRefund .Payment)}}<small><a href="{{$.Prefix}}/admin/refund?order_id={{.ID}}">退款管理</a></small>{{end}}</td>
           </tr>{{else}}<tr><td class="empty" colspan="8">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
         </div>
       {{template "pagination" .}}
+</section>
+{{end}}
+
+      {{if eq .View "refund"}}
+<section class="panel" id="refund">
+  <div class="panel-heading"><div><h2>订单 #{{.Order.ID}} · 退款管理</h2><p>{{.Order.Name}} · {{if .Order.TestMode}}Stripe 沙盒{{else}}Stripe 正式环境{{end}}</p></div><a class="button" href="{{.Prefix}}/admin/?view=orders">返回订单</a></div>
+  <div class="panel-body">
+    {{if .Submitted}}<p role="status">Stripe 已返回退款记录。实际退款结果见下方状态。</p>{{end}}
+    <p>原付款 {{upper .Order.Currency}} {{money .Order.Amount}}</p>
+    {{if .RefundError}}<p role="status">{{.RefundError}}</p>
+    {{else if .Remaining}}
+    <form class="field-grid" action="{{.Prefix}}/admin/refund" method="post">
+      <input type="hidden" name="order_id" value="{{.Order.ID}}">
+      <input type="hidden" name="amount_minor" value="{{.Remaining}}">
+      <input type="hidden" name="request_key" value="{{.RequestKey}}">
+      <label class="checkbox"><input type="checkbox" name="confirm" value="1" required>退回全部剩余可退金额 {{upper .Order.Currency}} {{money .Remaining}}</label>
+      <div><button class="button primary" type="submit">确认退款</button></div>
+    </form>
+    {{else}}<p>Stripe 可退余额为零。</p>{{end}}
+  </div>
+  <div class="table-scroll" tabindex="0" aria-label="退款记录">
+    <table><thead><tr><th>Stripe 退款编号</th><th>金额</th><th>退款结果</th><th>中台回执</th><th>更新时间（北京时间）</th></tr></thead><tbody>
+    {{range .Refunds}}<tr>
+      <td>{{.ID}}</td><td>{{upper $.Order.Currency}} {{money .Amount}}</td><td>{{refundStatus .Status}}</td>
+      <td>{{if eq .SyncStatus "sandbox"}}沙盒隔离{{else}}<span class="pill {{statusTone .SyncStatus}}">{{statusLabel .SyncStatus}}</span>{{end}}
+        {{if .Result}}<small>{{.Result}}</small>{{end}}
+        {{if eq .SyncStatus "failed"}}<form method="post" action="{{$.Prefix}}/admin/refund/retry">
+          <input type="hidden" name="order_id" value="{{$.Order.ID}}"><input type="hidden" name="refund_id" value="{{.ID}}"><button class="button quiet" type="submit">重试通知</button>
+        </form>{{end}}</td><td class="nowrap">{{adminTime .UpdatedAt}}</td>
+    </tr>{{else}}<tr><td class="empty" colspan="5">暂无退款记录。</td></tr>{{end}}
+    </tbody></table>
+  </div>
 </section>
 {{end}}
 
@@ -237,7 +270,7 @@
         <div class="table-scroll" tabindex="0" aria-label="逐笔支付日志">
           <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>Stripe 付款确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
           <tbody>{{range .PaymentLogs}}<tr>
-            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
+            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{if and (not .Legacy) (eq .Status "completed") (canRefund .StripeRef)}}<small><a href="{{$.Prefix}}/admin/refund?order_id={{.ID}}">退款管理</a></small>{{end}}</td>
             <td><strong>{{.Name}}</strong><small><code class="product-slug">{{.Slug}}</code></small></td>
             <td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "app"}}App{{else if eq .Source "web"}}网站{{else}}{{.Source}}{{end}}</small>{{if .UserID}}<small>用户 ID {{.UserID}}</small>{{end}}</td>
             <td class="nowrap"><strong>{{upper .Currency}} {{money .Amount}}</strong></td>

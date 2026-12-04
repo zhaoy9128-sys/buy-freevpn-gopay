@@ -171,12 +171,16 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/catalog/retry", a.admin(a.retryCatalogSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/site", a.admin(a.saveWebsite))
 	mux.HandleFunc("POST "+a.prefix+"/admin/retry", a.admin(a.retryDelivery))
+	mux.HandleFunc("GET "+a.prefix+"/admin/refund", a.admin(a.refundPage))
+	mux.HandleFunc("POST "+a.prefix+"/admin/refund", a.admin(a.requestRefund))
+	mux.HandleFunc("POST "+a.prefix+"/admin/refund/retry", a.admin(a.retryRefundSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/retry", a.admin(a.retrySubscriptionSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runDeliveries()
 		go a.runCatalogSyncs()
 		go a.runSubscriptionSyncs()
+		go a.runRefundSyncs()
 		go a.runRegistrations()
 	}
 	addr := os.Getenv("GOPAY_LISTEN")
@@ -205,6 +209,8 @@ func newTemplates() *template.Template {
 		"subscriptionSyncTone":  subscriptionSyncTone,
 		"periodLabel":           adminPeriodLabel,
 		"methodLabel":           adminMethodLabel,
+		"refundStatus":          refundStatusLabel,
+		"canRefund":             func(reference string) bool { return strings.HasPrefix(reference, "pi_") },
 	}).Parse(ui))
 	return template.Must(pages.Parse(consoleHTML))
 }
