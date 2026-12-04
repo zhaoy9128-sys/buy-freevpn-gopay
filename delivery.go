@@ -87,6 +87,13 @@ func (a *app) deliverNext() bool {
 	return true
 }
 
+func (o order) MiddlewareBillingEmail() string {
+	if o.Source == "app" {
+		return o.Device + "@apple.com"
+	}
+	return o.Email
+}
+
 func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error) {
 	var target string
 	headers := http.Header{"Content-Type": {"application/json"}}
@@ -136,11 +143,7 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 		target = base + "/api/v3/application/woocommerce/order/paid"
 		headers.Set("X-App-Id", id)
 		headers.Set("X-App-Token", secret)
-		email := o.Email
-		if o.Source == "app" {
-			email = o.Device + "@apple.com"
-		}
-		ord["product_mapping"], ord["checkout_source"], ord["billing_email"] = "product_slug", o.Source, email
+		ord["product_mapping"], ord["checkout_source"], ord["billing_email"] = "product_slug", o.Source, o.MiddlewareBillingEmail()
 		ord["payment_method"], ord["payment_method_title"], ord["customer_id"] = o.Method, "Stripe", 0
 		items["product_key"], items["product_id"], items["variation_id"], items["name"], items["sku"] = o.Slug, o.ProductID, 0, o.Name, ""
 		items["purchase_type"], items["is_subscription"], items["billing"], items["billing_period"], items["billing_interval"], items["scheme_id"] = mode, sub, billing, o.Period, o.Interval, o.Scheme

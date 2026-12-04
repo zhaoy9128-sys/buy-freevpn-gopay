@@ -29,7 +29,7 @@ type deliveryRow struct {
 }
 
 type paymentLogRow struct {
-	ID, Amount                                   int64
+	ID, Amount, SubscriptionID                   int64
 	CreatedAt                                    time.Time
 	PaidAt                                       sql.NullTime
 	Slug, Name, Currency, Status, Method         string
@@ -41,6 +41,7 @@ type paymentLogRow struct {
 	WebsiteLabel, WebsiteTone                    string
 	MiddlewareAttempts, WebsiteAttempts          int
 	Renewal, TestMode, Legacy, WebsiteApplicable bool
+	SubscriptionPurchase                         bool
 }
 
 type adminMetrics struct {

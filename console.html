@@ -42,6 +42,7 @@
         <h1>登录后台</h1>
         <form method="post" action="{{.Prefix}}/admin/login">
           {{if .RefundOrder}}<input type="hidden" name="refund_order" value="{{.RefundOrder}}">{{end}}
+          {{if .Support}}<input type="hidden" name="support" value="1">{{end}}
           {{if .LoginError}}<p class="form-error" role="alert">{{.LoginError}}</p>{{end}}
           <label for="username">用户名</label>
           <input id="username" name="username" autocomplete="username" placeholder="请输入用户名" required maxlength="64">
@@ -68,6 +69,7 @@
       <nav aria-label="后台导航">
         <a href="{{.Prefix}}/admin/?view=overview" {{if eq .View "overview"}}aria-current="page"{{end}}>{{template "nav-icon" "overview"}}概览</a>
         <a href="{{.Prefix}}/admin/?view=orders" {{if eq .View "orders"}}aria-current="page"{{end}}>{{template "nav-icon" "orders"}}订单</a>
+        <a href="{{.Prefix}}/admin/?view=refunds" {{if or (eq .View "refunds") (eq .View "refund")}}aria-current="page"{{end}}>{{template "nav-icon" "orders"}}售后管理</a>
         <a href="{{.Prefix}}/admin/?view=payment_logs" {{if eq .View "payment_logs"}}aria-current="page"{{end}}>{{template "nav-icon" "payment_logs"}}支付日志</a>
         <a href="{{.Prefix}}/admin/?view=products" {{if eq .View "products"}}aria-current="page"{{end}}>{{template "nav-icon" "products"}}商品与套餐</a>
         <a href="{{.Prefix}}/admin/?view=subscriptions" {{if eq .View "subscriptions"}}aria-current="page"{{end}}>{{template "nav-icon" "subscriptions"}}订阅</a>
@@ -119,19 +121,20 @@
       </section>
 {{end}}
 
-      {{if eq .View "orders"}}
-<section class="panel" id="orders">
+      {{if or (eq .View "orders") (eq .View "refunds")}}
+<section class="panel" id="{{.View}}">
         <div class="panel-heading">
-          <div><h2>订单</h2><p>查看购买来源和支付状态，时间均为北京时间（UTC+8）。</p></div>
+          <div>{{if eq .View "refunds"}}<h2>售后管理</h2>{{else}}<h2>订单</h2><p>查看购买来源和支付状态，时间均为北京时间（UTC+8）。</p>{{end}}</div>
 {{template "list-search" .}}
         </div>
         <div class="table-scroll" tabindex="0" aria-label="订单列表">
           <table><thead><tr><th>订单</th><th>商品</th><th>客户</th><th>金额</th><th>支付方式</th><th>下单时间</th><th>付款时间</th><th>状态</th></tr></thead>
           <tbody>{{range .Orders}}<tr>
             <td><strong>#{{.ID}}</strong><small>{{if .Legacy}}历史订单{{else if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
-            <td>{{.Name}}</td><td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
+            <td>{{.Name}}</td><td>{{if eq $.View "refunds"}}{{if .MiddlewareBillingEmail}}{{.MiddlewareBillingEmail}}{{else}}—{{end}}{{if .Device}}<small>设备 ID {{.Device}}</small>{{end}}{{else if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
             <td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{methodLabel .Method}}</td>
-            <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if and (not .Legacy) (eq .Status "completed") (canRefund .Payment)}}<small><a href="{{$.Prefix}}/admin/refund?order_id={{.ID}}">退款管理</a></small>{{end}}</td>
+            <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td>
+            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .Payment (or $.Prefix ""))}}</td>
           </tr>{{else}}<tr><td class="empty" colspan="8">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
         </div>
       {{template "pagination" .}}
@@ -140,10 +143,12 @@
 
       {{if eq .View "refund"}}
 <section class="panel" id="refund">
-  <div class="panel-heading"><div><h2>订单 #{{.Order.ID}} · 退款管理</h2><p>{{.Order.Name}} · {{if .Order.TestMode}}Stripe 沙盒{{else}}Stripe 正式环境{{end}}</p></div><a class="button" href="{{.Prefix}}/admin/?view=orders">返回订单</a></div>
+  <div class="panel-heading"><div><h2>订单 #{{.Order.ID}} · 退款管理</h2><p>{{.Order.Name}} · {{if .Order.TestMode}}Stripe 沙盒{{else}}Stripe 正式环境{{end}}</p></div><a class="button" href="{{.Prefix}}/admin/?view=refunds">返回售后查询</a></div>
   <div class="panel-body">
     {{if .Submitted}}<p role="status">Stripe 已返回退款记录。实际退款结果见下方状态。</p>{{end}}
     <p>原付款 {{upper .Order.Currency}} {{money .Order.Amount}}</p>
+    {{if .Order.MiddlewareBillingEmail}}<p>账单邮箱 {{.Order.MiddlewareBillingEmail}}</p>{{end}}
+    {{if .Order.Device}}<p>设备 ID {{.Order.Device}}</p>{{end}}
     {{if .RefundError}}<p role="status">{{.RefundError}}</p>
     {{else if .Remaining}}
     <form class="field-grid" action="{{.Prefix}}/admin/refund" method="post">
@@ -233,10 +238,10 @@
 {{template "list-search" .}}
 
         <div class="table-scroll" tabindex="0" aria-label="订阅列表">
-          <table><thead><tr><th>订阅</th><th>首期订单</th><th>状态</th><th>下次扣款（北京时间）</th><th>中台状态通知</th><th>操作</th></tr></thead>
+          <table><thead><tr><th>订阅</th><th>首期订单</th><th>状态</th><th>扣款 / 到期（北京时间）</th><th>中台状态通知</th><th>操作</th></tr></thead>
           <tbody>{{range .Subscriptions}}<tr>
             <td><strong>#{{.ID}}</strong></td><td>{{if .OrderID}}#{{.OrderID}}{{else}}—{{end}}</td>
-            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if .CancelAtEnd}}<small>当前周期结束后停止续费</small>{{end}}</td><td class="nowrap">{{.Next}}</td>
+            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if .CancelAtEnd}}<small>当前周期结束后停止续费</small>{{end}}</td><td class="nowrap">{{if .CancelAtEnd}}到期 {{end}}{{.Next}}</td>
             <td><span class="pill {{subscriptionSyncTone .SyncStatus}}">{{subscriptionSyncLabel .SyncStatus}}</span>{{if .SyncAttempts}}<small>尝试 {{.SyncAttempts}} 次</small>{{end}}{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/subscription/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试通知</button></form>{{end}}</td>
             <td>{{if .Legacy}}历史记录{{else if eq .Status "scheduled_test"}}—{{else if .CancelAtEnd}}已设期末取消{{else if or (eq .Status "active") (eq .Status "trialing") (eq .Status "past_due")}}
               <form action="{{$.Prefix}}/admin/cancel" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">期末取消</button></form>{{else}}—{{end}}</td>
@@ -270,7 +275,7 @@
         <div class="table-scroll" tabindex="0" aria-label="逐笔支付日志">
           <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>Stripe 付款确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
           <tbody>{{range .PaymentLogs}}<tr>
-            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{if and (not .Legacy) (eq .Status "completed") (canRefund .StripeRef)}}<small><a href="{{$.Prefix}}/admin/refund?order_id={{.ID}}">退款管理</a></small>{{end}}</td>
+            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
             <td><strong>{{.Name}}</strong><small><code class="product-slug">{{.Slug}}</code></small></td>
             <td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "app"}}App{{else if eq .Source "web"}}网站{{else}}{{.Source}}{{end}}</small>{{if .UserID}}<small>用户 ID {{.UserID}}</small>{{end}}</td>
             <td class="nowrap"><strong>{{upper .Currency}} {{money .Amount}}</strong></td>
@@ -291,10 +296,14 @@
 
 {{define "return-fields"}}<input type="hidden" name="return" value="{{.Return}}">{{end}}
 
+{{define "order-support-action"}}
+{{if .URL}}<small><a href="{{.URL}}">{{.Label}}</a></small>{{else if .Label}}<small>{{.Label}}</small>{{end}}
+{{end}}
+
 {{define "list-search"}}
 <form class="list-toolbar" method="get" action="{{.Prefix}}/admin/" role="search">
   <input name="view" type="hidden" value="{{.View}}">
-  <input aria-label="搜索列表" name="q" value="{{.Query}}" placeholder="{{if eq .View "orders"}}订单号、邮箱、商品或设备 ID{{else if eq .View "products"}}商品名称或 Slug{{else if eq .View "subscriptions"}}订阅号、首期订单号或状态{{else if eq .View "deliveries"}}订单号、状态或目标{{else if eq .View "payment_logs"}}订单号、邮箱、用户 ID、设备或商品{{else}}官网域名{{end}}">
+  <input aria-label="搜索列表" name="q" value="{{.Query}}" placeholder="{{if eq .View "refunds"}}完整邮箱、设备 ID 或订单号{{else if eq .View "orders"}}订单号、邮箱、商品或设备 ID{{else if eq .View "products"}}商品名称或 Slug{{else if eq .View "subscriptions"}}订阅号、首期订单号或状态{{else if eq .View "deliveries"}}订单号、状态或目标{{else if eq .View "payment_logs"}}订单号、邮箱、用户 ID、设备或商品{{else}}官网域名{{end}}">
   <label>每页<select name="size" aria-label="每页条数"><option value="10" {{if eq .PageSize 10}}selected{{end}}>10 条</option><option value="20" {{if eq .PageSize 20}}selected{{end}}>20 条</option><option value="50" {{if eq .PageSize 50}}selected{{end}}>50 条</option></select></label>
   <button class="button" type="submit">查询</button>
   {{if .Query}}<a class="button quiet" href="{{.Prefix}}/admin/?view={{.View}}&amp;size={{.PageSize}}">清除</a>{{end}}

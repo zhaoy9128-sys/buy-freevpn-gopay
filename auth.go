@@ -78,16 +78,17 @@ func (a *app) setAdminCookie(w http.ResponseWriter, value string, lifetime time.
 
 func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
 	refundID := loginRefundOrder(r.URL.Query().Get("refund_order"))
+	support := r.URL.Query().Get("support") == "1"
 	session, err := a.adminSession(r)
 	if err != nil {
 		http.Error(w, "后台暂时不可用，请稍后再试。", http.StatusServiceUnavailable)
 		return
 	}
 	if session != "" {
-		http.Redirect(w, r, a.afterLoginURL(refundID), http.StatusSeeOther)
+		http.Redirect(w, r, a.afterLoginURL(refundID, support), http.StatusSeeOther)
 		return
 	}
-	a.page(w, "login", map[string]any{"RefundOrder": refundID})
+	a.page(w, "login", map[string]any{"RefundOrder": refundID, "Support": support})
 }
 
 func loginRefundOrder(raw string) int64 {
@@ -98,9 +99,12 @@ func loginRefundOrder(raw string) int64 {
 	return id
 }
 
-func (a *app) afterLoginURL(refundID int64) string {
+func (a *app) afterLoginURL(refundID int64, support bool) string {
 	if refundID > 0 {
 		return refundPageURL(a.prefix, refundID)
+	}
+	if support {
+		return a.prefix + "/admin/?view=refunds"
 	}
 	return a.prefix + "/admin/"
 }
@@ -114,10 +118,12 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refundID := loginRefundOrder(r.PostForm.Get("refund_order"))
+	support := r.PostForm.Get("support") == "1"
 	if !a.validAdminCredentials(r.PostForm.Get("username"), r.PostForm.Get("password")) {
 		a.pageStatus(w, http.StatusUnauthorized, "login", map[string]any{
 			"LoginError":  "用户名或密码不正确，请重试。",
 			"RefundOrder": refundID,
+			"Support":     support,
 		})
 		return
 	}
@@ -148,7 +154,7 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setAdminCookie(w, value, adminSessionLifetime)
-	http.Redirect(w, r, a.afterLoginURL(refundID), http.StatusSeeOther)
+	http.Redirect(w, r, a.afterLoginURL(refundID, support), http.StatusSeeOther)
 }
 
 func (a *app) logout(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +184,9 @@ func (a *app) admin(next http.HandlerFunc) http.HandlerFunc {
 				if id := loginRefundOrder(r.URL.Query().Get("order_id")); id > 0 {
 					target += "?refund_order=" + strconv.FormatInt(id, 10)
 				}
+			}
+			if r.Method == http.MethodGet && r.URL.Path == a.prefix+"/admin/" && r.URL.Query().Get("view") == "refunds" {
+				target += "?support=1"
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return

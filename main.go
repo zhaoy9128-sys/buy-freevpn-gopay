@@ -210,7 +210,7 @@ func newTemplates() *template.Template {
 		"periodLabel":           adminPeriodLabel,
 		"methodLabel":           adminMethodLabel,
 		"refundStatus":          refundStatusLabel,
-		"canRefund":             func(reference string) bool { return strings.HasPrefix(reference, "pi_") },
+		"orderSupport":          orderSupport,
 	}).Parse(ui))
 	return template.Must(pages.Parse(consoleHTML))
 }

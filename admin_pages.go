@@ -69,7 +69,7 @@ func paymentStripeState(status, reference string, legacy bool) (string, string) 
 
 func adminView(raw string) string {
 	switch raw {
-	case "orders", "products", "subscriptions", "deliveries", "payment_logs", "payments":
+	case "orders", "refunds", "products", "subscriptions", "deliveries", "payment_logs", "payments":
 		return raw
 	default:
 		return "overview"
@@ -131,12 +131,17 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			"FROM orders WHERE ($1='' OR id::text=$1 OR position(lower($1) in lower(email))>0 OR position(lower($1) in lower(product_slug))>0 OR device_id=$1)",
 			"SELECT " + orderFields,
 		},
+		"refunds": {
+			paidOrders + ` AND ($1='' OR id::text=$1 OR lower(email)=lower($1)
+				OR lower(device_id)=lower($1) OR (source='app' AND device_id<>'' AND lower(device_id || '@apple.com')=lower($1)))`,
+			"SELECT " + orderFields,
+		},
 		"products": {
 			"FROM products p LEFT JOIN product_syncs cs ON cs.product_id=p.id WHERE ($1='' OR position(lower($1) in lower(p.name))>0 OR position(lower($1) in lower(p.slug))>0)",
 			"SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(cs.status,'never'),coalesce(cs.attempts,0),coalesce(cs.last_result,''),coalesce(cs.version,0),cs.last_synced_at",
 		},
 		"subscriptions": {
-			"FROM subscriptions s LEFT JOIN subscription_syncs ss ON ss.subscription_id=s.id WHERE ($1='' OR s.id::text=$1 OR s.initial_order_id::text=$1 OR s.status=$1)",
+			"FROM subscriptions s LEFT JOIN subscription_syncs ss ON ss.subscription_id=s.id WHERE ($1='' OR s.id::text=$1 OR s.initial_order_id::text=$1 OR s.status=$1 OR 'subscription:'||s.id::text=$1)",
 			"SELECT s.id,coalesce(s.initial_order_id,0),s.status,coalesce(to_char(s.next_payment AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'),'—'),s.legacy,s.cancel_at_period_end,coalesce(ss.status,'never'),coalesce(ss.attempts,0),coalesce(ss.last_result,'')",
 		},
 		"deliveries": {
@@ -145,10 +150,13 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		"payment_logs": {
 			"FROM orders o LEFT JOIN deliveries m ON m.order_id=o.id AND m.destination='middleware' LEFT JOIN deliveries w ON w.order_id=o.id AND w.destination='website' WHERE ($1='' OR o.id::text=$1 OR position(lower($1) in lower(o.email))>0 OR position(lower($1) in lower(o.user_id))>0 OR position(lower($1) in lower(o.device_id))>0 OR position(lower($1) in lower(o.product_slug))>0 OR position(lower($1) in lower(o.origin))>0 OR position(lower($1) in lower(coalesce(o.stripe_payment,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_invoice,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_session,'')))>0)",
-			"SELECT o.id,o.product_slug,o.product_name,o.amount,o.currency,o.status,o.payment_method,o.source,o.email,o.user_id,o.device_id,o.origin,o.created_at,o.paid_at,o.renewal,o.test_mode,o.legacy,coalesce(nullif(o.stripe_payment,''),nullif(o.stripe_invoice,''),nullif(o.stripe_session,''),''),coalesce(m.status,''),coalesce(m.attempts,0),coalesce(m.last_result,''),coalesce(w.status,''),coalesce(w.attempts,0),coalesce(w.last_result,'')",
+			"SELECT o.id,o.product_slug,o.product_name,o.amount,o.currency,o.status,o.payment_method,o.source,o.email,o.user_id,o.device_id,o.origin,o.created_at,o.paid_at,o.renewal,o.test_mode,o.legacy,coalesce(nullif(o.stripe_payment,''),nullif(o.stripe_invoice,''),nullif(o.stripe_session,''),''),coalesce(m.status,''),coalesce(m.attempts,0),coalesce(m.last_result,''),coalesce(w.status,''),coalesce(w.attempts,0),coalesce(w.last_result,''),coalesce(o.subscription_id,0),(o.period<>'' OR o.renewal OR coalesce(o.subscription_id,0)>0)",
 		},
 	}
 	spec := queries[view]
+	if view == "refunds" && a.prefix != "" {
+		spec[0] += " AND test_mode"
+	}
 	var total int
 	if err := a.db.QueryRowContext(ctx, "SELECT count(*) "+spec[0], query).Scan(&total); err != nil {
 		http.Error(w, "暂时无法读取列表。", 503)
@@ -203,7 +211,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			var p product
 			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &p.SyncStatus, &p.SyncAttempts, &p.SyncResult, &p.SyncVersion, &p.SyncAt)
 			products = append(products, p)
-		case "orders":
+		case "orders", "refunds":
 			var o order
 			o, err = scanOrder(rows)
 			orders = append(orders, o)
@@ -217,7 +225,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			deliveries = append(deliveries, d)
 		case "payment_logs":
 			var p paymentLogRow
-			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult)
+			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult, &p.SubscriptionID, &p.SubscriptionPurchase)
 			p.StripeLabel, p.StripeTone = paymentStripeState(p.Status, p.StripeRef, p.Legacy)
 			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.MiddlewareStatus, true, "推送成功")
 			p.WebsiteApplicable = p.Source == "web" && p.Origin != ""

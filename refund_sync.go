@@ -23,8 +23,13 @@ type refundNotification struct {
 		SubscriptionID int64  `json:"subscription_id"`
 		ProductKey     string `json:"product_key"`
 		TransactionID  string `json:"transaction_id"`
+		CheckoutSource string `json:"checkout_source"`
+		BillingEmail   string `json:"billing_email"`
 		TestMode       bool   `json:"test_mode"`
 	} `json:"order"`
+	Tracking struct {
+		DeviceID string `json:"device_id"`
+	} `json:"tracking"`
 	Refund struct {
 		ID        string    `json:"refund_id"`
 		Status    string    `json:"status"`
@@ -66,18 +71,21 @@ func (a *app) syncNextRefund() bool {
 		return false
 	}
 	var p refundNotification
+	var buyer order
 	err = a.db.QueryRowContext(ctx, `
-		SELECT o.id,coalesce(o.subscription_id,0),o.product_slug,o.stripe_payment,o.test_mode,
+		SELECT o.id,coalesce(o.subscription_id,0),o.product_slug,o.stripe_payment,o.test_mode,o.source,o.email,o.device_id,
 		       r.stripe_refund,r.status,r.amount,upper(o.currency),r.version,r.updated_at
 		FROM order_refunds r JOIN orders o ON o.id=r.order_id
 		WHERE r.stripe_refund=$1 AND r.version=$2 AND NOT o.test_mode`, id, version).
 		Scan(&p.Order.ID, &p.Order.SubscriptionID, &p.Order.ProductKey, &p.Order.TransactionID, &p.Order.TestMode,
+			&buyer.Source, &buyer.Email, &buyer.Device,
 			&p.Refund.ID, &p.Refund.Status, &p.Refund.Amount, &p.Refund.Currency, &p.Refund.Version, &p.Refund.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true
 	}
 	result := "中台已确认"
 	if err == nil {
+		p.setBuyer(buyer)
 		err = a.sendRefundNotification(ctx, p)
 	}
 	status := "processed"
@@ -96,6 +104,12 @@ func (a *app) syncNextRefund() bool {
 		log.Print("record refund sync: ", err)
 	}
 	return true
+}
+
+func (p *refundNotification) setBuyer(o order) {
+	p.Order.CheckoutSource = o.Source
+	p.Order.BillingEmail = o.MiddlewareBillingEmail()
+	p.Tracking.DeviceID = o.Device
 }
 
 func (a *app) sendRefundNotification(ctx context.Context, p refundNotification) error {

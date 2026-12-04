@@ -95,7 +95,8 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 		SELECT EXISTS(
 			SELECT 1 FROM subscriptions s WHERE s.id=$1 AND NOT s.legacy
 			AND ($2='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND o.user_id=$2))
-			AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.email)=lower($3)))
+			AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id)
+				AND (lower(o.email)=lower($3) OR (o.source='app' AND o.device_id<>'' AND lower(o.device_id || '@apple.com')=lower($3)))))
 			AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.device_id)=lower($4)))
 		)`, req.SubscriptionID, req.User.UserID, req.User.Email, strings.ToLower(req.User.DeviceID)).Scan(&owned)
 	if err != nil {
@@ -326,16 +327,18 @@ func (a *app) syncNextSubscription() bool {
 
 func (a *app) sendSubscriptionStatus(ctx context.Context, id, version int64) (string, error) {
 	var p subscriptionSyncPayload
+	var buyer order
 	var next sql.NullTime
 	err := a.db.QueryRowContext(ctx, `
-		SELECT s.status,s.cancel_at_period_end,s.next_payment,o.user_id,o.email,o.device_id,o.test_mode
+		SELECT s.status,s.cancel_at_period_end,s.next_payment,o.user_id,o.source,o.email,o.device_id,o.test_mode
 		FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
 		WHERE s.id=$1 AND NOT s.legacy`, id).Scan(
 		&p.Subscription.Status, &p.Subscription.CancelAtPeriodEnd, &next,
-		&p.User.UserID, &p.User.Email, &p.User.DeviceID, &p.TestMode)
+		&p.User.UserID, &buyer.Source, &buyer.Email, &buyer.Device, &p.TestMode)
 	if err != nil {
 		return "", err
 	}
+	p.User.Email, p.User.DeviceID = buyer.MiddlewareBillingEmail(), buyer.Device
 	p.Event = "woocommerce_subscription_updated"
 	p.RequestID = fmt.Sprintf("%s/subscription/%d/%d", a.base, id, version)
 	p.Time = time.Now().UTC().Format("2006-01-02 15:04:05")

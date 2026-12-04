@@ -28,12 +28,39 @@ type refundRow struct {
 	UpdatedAt                      time.Time
 }
 
+const paidOrders = "FROM orders WHERE NOT legacy AND status='completed'"
+const subscriptionPurchaseSQL = "(period<>'' OR renewal OR coalesce(subscription_id,0)>0)"
+
+func (o order) SubscriptionPurchase() bool {
+	return o.Period != "" || o.Renewal || o.SubscriptionID > 0
+}
+
+type orderSupportLink struct{ URL, Label string }
+
+func orderSupport(id int64, status string, legacy, subscription bool, subscriptionID int64, payment, prefix string) orderSupportLink {
+	if legacy || status != "completed" {
+		return orderSupportLink{}
+	}
+	if subscription {
+		if subscriptionID > 0 {
+			query := "subscription:" + strconv.FormatInt(subscriptionID, 10)
+			return orderSupportLink{adminPageURL(prefix, "subscriptions", query, 1, 10), "管理订阅"}
+		}
+		return orderSupportLink{Label: "订阅记录待关联"}
+	}
+	if strings.HasPrefix(payment, "pi_") {
+		return orderSupportLink{refundPageURL(prefix, id), "退款"}
+	}
+	return orderSupportLink{}
+}
+
 func (a *app) refundOrder(ctx context.Context, rawID string) (order, error) {
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id < 1 {
 		return order{}, sql.ErrNoRows
 	}
-	return scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND NOT legacy AND status='completed' AND left(stripe_payment,3)='pi_' AND ($2 OR test_mode)", id, a.prefix == ""))
+	return scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" "+paidOrders+
+		" AND NOT "+subscriptionPurchaseSQL+" AND left(stripe_payment,3)='pi_' AND id=$1 AND ($2 OR test_mode)", id, a.prefix == ""))
 }
 
 func (a *app) refundStripe(ctx context.Context, test bool) (*app, error) {
@@ -57,7 +84,7 @@ func (a *app) refundStripe(ctx context.Context, test bool) (*app, error) {
 func (a *app) refundPage(w http.ResponseWriter, r *http.Request) {
 	o, err := a.refundOrder(r.Context(), r.URL.Query().Get("order_id"))
 	if errors.Is(err, sql.ErrNoRows) {
-		http.Error(w, "找不到可由支付站退款的订单。", http.StatusNotFound)
+		http.Error(w, "找不到可退款的单次付款订单。订阅请前往订阅管理。", http.StatusNotFound)
 		return
 	}
 	if err != nil {
@@ -125,7 +152,7 @@ func (a *app) requestRefund(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	o, err := a.refundOrder(ctx, r.PostForm.Get("order_id"))
 	if errors.Is(err, sql.ErrNoRows) {
-		http.Error(w, "找不到可退款的订单。", http.StatusNotFound)
+		http.Error(w, "找不到可退款的单次付款订单。订阅请前往订阅管理。", http.StatusNotFound)
 		return
 	}
 	if err != nil {
