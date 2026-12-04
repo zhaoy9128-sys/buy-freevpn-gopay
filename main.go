@@ -151,11 +151,13 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.jpg", asset("image/jpeg", shadowGoArtwork))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
 	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.withStripe("start", (*app).startPayment))
+	mux.HandleFunc("POST "+a.prefix+"/api/v3/application/woocommerce/subscription/cancel", a.withStripe("active", (*app).cancelSubscriptionAPI))
 	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.withStripe("order", (*app).receipt))
 	mux.HandleFunc("GET "+a.prefix+"/stripe/return", a.withStripe("order", (*app).stripeReturn))
 	mux.HandleFunc("POST "+a.prefix+"/stripe/webhook", a.withStripe("webhook", (*app).webhook))
@@ -169,10 +171,12 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/catalog/retry", a.admin(a.retryCatalogSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/site", a.admin(a.saveWebsite))
 	mux.HandleFunc("POST "+a.prefix+"/admin/retry", a.admin(a.retryDelivery))
+	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/retry", a.admin(a.retrySubscriptionSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runDeliveries()
 		go a.runCatalogSyncs()
+		go a.runSubscriptionSyncs()
 		go a.runRegistrations()
 	}
 	addr := os.Getenv("GOPAY_LISTEN")
@@ -186,19 +190,21 @@ func main() {
 
 func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
-		"adminTime":       adminTime,
-		"checkoutBrand":   checkoutBrand,
-		"isShadowGo":      isShadowGo,
-		"billingCycle":    billingCycle,
-		"checkoutDisplay": checkoutDisplay,
-		"money":           func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
-		"upper":           strings.ToUpper,
-		"statusLabel":     adminStatusLabel,
-		"statusTone":      adminStatusTone,
-		"catalogLabel":    catalogStatusLabel,
-		"catalogTone":     catalogStatusTone,
-		"periodLabel":     adminPeriodLabel,
-		"methodLabel":     adminMethodLabel,
+		"adminTime":             adminTime,
+		"checkoutBrand":         checkoutBrand,
+		"isShadowGo":            isShadowGo,
+		"billingCycle":          billingCycle,
+		"checkoutDisplay":       checkoutDisplay,
+		"money":                 func(n int64) string { return strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:] },
+		"upper":                 strings.ToUpper,
+		"statusLabel":           adminStatusLabel,
+		"statusTone":            adminStatusTone,
+		"catalogLabel":          catalogStatusLabel,
+		"catalogTone":           catalogStatusTone,
+		"subscriptionSyncLabel": subscriptionSyncLabel,
+		"subscriptionSyncTone":  subscriptionSyncTone,
+		"periodLabel":           adminPeriodLabel,
+		"methodLabel":           adminMethodLabel,
 	}).Parse(ui))
 	return template.Must(pages.Parse(consoleHTML))
 }

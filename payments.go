@@ -523,6 +523,23 @@ func periodEnd(s stripeSubscription) any {
 }
 
 func (a *app) updateSubscription(ctx context.Context, s stripeSubscription) error {
-	_, err := a.db.ExecContext(ctx, "UPDATE subscriptions SET status=$2,next_payment=$3,cancel_at_period_end=$4 WHERE stripe_id=$1", s.ID, s.Status, periodEnd(s), s.CancelAtPeriodEnd)
-	return err
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRowContext(ctx, `UPDATE subscriptions SET status=$2,next_payment=$3,cancel_at_period_end=$4
+		WHERE stripe_id=$1 AND (status IS DISTINCT FROM $2 OR next_payment IS DISTINCT FROM $3 OR cancel_at_period_end IS DISTINCT FROM $4)
+		RETURNING id`, s.ID, s.Status, periodEnd(s), s.CancelAtPeriodEnd).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = enqueueSubscriptionSync(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -1,0 +1,393 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type subscriptionCancelRequest struct {
+	RequestID      string `json:"request_id"`
+	SubscriptionID int64  `json:"subscription_id"`
+	User           struct {
+		UserID   string `json:"userid"`
+		Email    string `json:"email"`
+		DeviceID string `json:"device_id"`
+	} `json:"user"`
+}
+
+type subscriptionSyncPayload struct {
+	Event     string `json:"event"`
+	RequestID string `json:"request_id"`
+	Time      string `json:"time"`
+	Site      struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	} `json:"site"`
+	Subscription struct {
+		ID                int64  `json:"subscription_id"`
+		Status            string `json:"status"`
+		CancelAtPeriodEnd bool   `json:"cancel_at_period_end"`
+		EffectiveAt       string `json:"effective_at,omitempty"`
+	} `json:"subscription"`
+	User struct {
+		UserID   string `json:"userid"`
+		Email    string `json:"email"`
+		DeviceID string `json:"device_id"`
+	} `json:"user"`
+	TestMode bool `json:"test_mode"`
+}
+
+func enqueueSubscriptionSync(ctx context.Context, tx *sql.Tx, subscriptionID int64) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO subscription_syncs(subscription_id) VALUES($1)
+		ON CONFLICT(subscription_id) DO UPDATE SET
+			version=subscription_syncs.version+1,
+			status='queued',attempts=0,next_at=now(),last_result='',updated_at=now()`, subscriptionID)
+	return err
+}
+
+func middlewareCredentialsMatch(r *http.Request) bool {
+	appID, token := os.Getenv("GOPAY_V3_APP_ID"), os.Getenv("GOPAY_V3_TOKEN")
+	gotID, gotToken := r.Header.Get("X-App-Id"), r.Header.Get("X-App-Token")
+	return appID != "" && token != "" && subtle.ConstantTimeCompare([]byte(gotID), []byte(appID)) == 1 && subtle.ConstantTimeCompare([]byte(gotToken), []byte(token)) == 1
+}
+
+func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
+	if !middlewareCredentialsMatch(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	var req subscriptionCancelRequest
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil || !validateSubscriptionCancelRequest(req) {
+		http.Error(w, "Invalid cancellation request", http.StatusBadRequest)
+		return
+	}
+	var testMode bool
+	err := a.db.QueryRowContext(r.Context(), `
+		SELECT o.test_mode FROM subscriptions s
+		JOIN orders o ON o.id=s.initial_order_id
+		WHERE s.id=$1 AND NOT s.legacy`, req.SubscriptionID).Scan(&testMode)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Subscription not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Subscription lookup failed", http.StatusServiceUnavailable)
+		return
+	}
+	var owned bool
+	err = a.db.QueryRowContext(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM subscriptions s WHERE s.id=$1 AND NOT s.legacy
+			AND ($2='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND o.user_id=$2))
+			AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.email)=lower($3)))
+			AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.device_id)=lower($4)))
+		)`, req.SubscriptionID, req.User.UserID, req.User.Email, strings.ToLower(req.User.DeviceID)).Scan(&owned)
+	if err != nil {
+		http.Error(w, "Subscription ownership check failed", http.StatusServiceUnavailable)
+		return
+	}
+	if !owned {
+		http.Error(w, "Subscription does not belong to this user", http.StatusForbidden)
+		return
+	}
+	if a.prefix != "" && !testMode {
+		http.Error(w, "Production subscription cannot be changed from sandbox", http.StatusNotFound)
+		return
+	}
+	cfg, err := a.loadPaymentConfig(r.Context())
+	if err != nil {
+		http.Error(w, "Payment configuration unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	mode := "live"
+	if testMode {
+		mode = "test"
+	}
+	credentials, ok := cfg.Credentials[mode]
+	if !ok {
+		http.Error(w, "Stripe credentials unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	snapshot := *a
+	snapshot.stripeKey, snapshot.stripeSecret = credentials.Key, credentials.Webhook
+	if !snapshot.ready() {
+		http.Error(w, "Stripe cancellation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	result, err := snapshot.cancelSubscriptionForOwner(r.Context(), req.SubscriptionID, req.RequestID)
+	if err != nil {
+		log.Printf("middleware subscription cancellation %d request %s: %v", req.SubscriptionID, req.RequestID, err)
+		http.Error(w, "Stripe cancellation could not be confirmed", http.StatusBadGateway)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{
+		"success": true,
+		"data": map[string]any{
+			"processed": true, "duplicate": result.AlreadyRequested,
+			"request_id": req.RequestID, "subscription_id": req.SubscriptionID,
+			"status": result.Status, "cancel_at_period_end": result.CancelAtPeriodEnd,
+			"effective_at": result.EffectiveAt,
+		},
+	})
+}
+
+type subscriptionCancelResult struct {
+	Status            string
+	CancelAtPeriodEnd bool
+	EffectiveAt       string
+	AlreadyRequested  bool
+}
+
+func (a *app) cancelSubscriptionForOwner(ctx context.Context, id int64, requestID string) (subscriptionCancelResult, error) {
+	var result subscriptionCancelResult
+	var stripeID string
+	var currentStatus string
+	var alreadyCanceling bool
+	err := a.db.QueryRowContext(ctx, `
+		SELECT stripe_id,status,cancel_at_period_end
+		FROM subscriptions WHERE id=$1 AND NOT legacy`, id).Scan(&stripeID, &currentStatus, &alreadyCanceling)
+	if err != nil {
+		return result, err
+	}
+	if stripeID == "" {
+		return result, errors.New("subscription has no Stripe ID")
+	}
+	if currentStatus == "canceled" || currentStatus == "cancelled" {
+		return subscriptionCancelResult{Status: currentStatus, CancelAtPeriodEnd: false, AlreadyRequested: true}, nil
+	}
+	if currentStatus != "active" && currentStatus != "trialing" && currentStatus != "past_due" {
+		return result, errors.New("subscription is not cancellable")
+	}
+	var s stripeSubscription
+	if alreadyCanceling {
+		err = a.stripe(ctx, http.MethodGet, "subscriptions/"+url.PathEscape(stripeID), nil, "", &s)
+	} else {
+		err = a.stripe(ctx, http.MethodPost, "subscriptions/"+url.PathEscape(stripeID), url.Values{"cancel_at_period_end": {"true"}}, "gopay-cancel-"+strconv.FormatInt(id, 10), &s)
+	}
+	if err != nil {
+		return result, err
+	}
+	if !s.CancelAtPeriodEnd && s.Status != "canceled" && s.Status != "cancelled" {
+		return result, errors.New("Stripe did not schedule subscription cancellation")
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	var subscriptionID int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE subscriptions SET cancel_at_period_end=$2,status=$3,next_payment=$4
+		WHERE id=$1 AND NOT legacy RETURNING id`, id, s.CancelAtPeriodEnd, s.Status, periodEnd(s)).Scan(&subscriptionID)
+	if err != nil {
+		return result, err
+	}
+	if err = enqueueSubscriptionSync(ctx, tx, subscriptionID); err != nil {
+		return result, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES($1,$2)", "cancel subscription at period end", fmt.Sprintf("%d request %s", id, requestID)); err != nil {
+		return result, err
+	}
+	if err = tx.Commit(); err != nil {
+		return result, err
+	}
+	effectiveAt := ""
+	if end := periodEnd(s); end != nil {
+		if value, ok := end.(time.Time); ok {
+			effectiveAt = value.UTC().Format(time.RFC3339)
+		}
+	}
+	return subscriptionCancelResult{Status: s.Status, CancelAtPeriodEnd: s.CancelAtPeriodEnd, EffectiveAt: effectiveAt, AlreadyRequested: alreadyCanceling}, nil
+}
+
+func subscriptionSyncLabel(status string) string {
+	switch status {
+	case "queued":
+		return "等待通知中台"
+	case "sending":
+		return "通知中台中"
+	case "processed":
+		return "中台已确认"
+	case "failed":
+		return "中台通知失败"
+	default:
+		return "未通知"
+	}
+}
+
+func subscriptionSyncTone(status string) string {
+	switch status {
+	case "processed":
+		return "green"
+	case "queued", "sending":
+		return "amber"
+	case "failed":
+		return "red"
+	default:
+		return "gray"
+	}
+}
+
+func validateSubscriptionCancelRequest(req subscriptionCancelRequest) bool {
+	if req.SubscriptionID < 1 || len(req.RequestID) < 8 || len(req.RequestID) > 128 || !idRE.MatchString(req.RequestID) {
+		return false
+	}
+	if req.User.UserID != "" && (req.User.UserID == "0" || !idRE.MatchString(req.User.UserID)) {
+		return false
+	}
+	if req.User.Email != "" && cleanEmail(req.User.Email) == "" {
+		return false
+	}
+	if req.User.DeviceID != "" && !deviceRE.MatchString(strings.ToLower(req.User.DeviceID)) {
+		return false
+	}
+	return req.User.UserID != "" || req.User.Email != "" || req.User.DeviceID != ""
+}
+
+func (a *app) retrySubscriptionSync(w http.ResponseWriter, r *http.Request) {
+	if !boundedForm(w, r) {
+		return
+	}
+	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "Invalid subscription", http.StatusBadRequest)
+		return
+	}
+	a.mutate(w, r, "retry subscription sync", strconv.FormatInt(id, 10), `
+		UPDATE subscription_syncs SET status='queued',attempts=0,next_at=now(),last_result='',updated_at=now()
+		WHERE subscription_id=$1 AND status='failed'`, id)
+}
+
+func (a *app) runSubscriptionSyncs() {
+	for {
+		if !a.syncNextSubscription() {
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (a *app) syncNextSubscription() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	var id, version int64
+	var attempt int
+	err := a.db.QueryRowContext(ctx, `
+		WITH next AS (
+			SELECT subscription_id FROM subscription_syncs
+			WHERE status IN ('queued','sending') AND next_at<=now()
+			ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE subscription_syncs q SET attempts=q.attempts+1,status='sending',next_at=now()+interval '45 seconds'
+		FROM next WHERE q.subscription_id=next.subscription_id
+		RETURNING q.subscription_id,q.version,q.attempts`).Scan(&id, &version, &attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		log.Print("subscription sync storage: ", err)
+		return false
+	}
+	result, err := a.sendSubscriptionStatus(ctx, id, version)
+	status := "processed"
+	if err != nil {
+		status, result = "queued", err.Error()
+		if attempt >= 8 {
+			status = "failed"
+		}
+	}
+	delay := 5 * (1 << min(attempt, 9))
+	saveCtx, done := context.WithTimeout(context.Background(), 3*time.Second)
+	defer done()
+	if _, err = a.db.ExecContext(saveCtx, `
+		UPDATE subscription_syncs SET status=$4,last_result=$5,
+			last_synced_at=CASE WHEN $4='processed' THEN now() ELSE last_synced_at END,
+			next_at=now()+make_interval(secs => $6)
+		WHERE subscription_id=$1 AND version=$2 AND attempts=$3`, id, version, attempt, status, result, float64(delay)); err != nil {
+		log.Print("record subscription sync result: ", err)
+	}
+	return true
+}
+
+func (a *app) sendSubscriptionStatus(ctx context.Context, id, version int64) (string, error) {
+	var p subscriptionSyncPayload
+	var next sql.NullTime
+	err := a.db.QueryRowContext(ctx, `
+		SELECT s.status,s.cancel_at_period_end,s.next_payment,o.user_id,o.email,o.device_id,o.test_mode
+		FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
+		WHERE s.id=$1 AND NOT s.legacy`, id).Scan(
+		&p.Subscription.Status, &p.Subscription.CancelAtPeriodEnd, &next,
+		&p.User.UserID, &p.User.Email, &p.User.DeviceID, &p.TestMode)
+	if err != nil {
+		return "", err
+	}
+	p.Event = "woocommerce_subscription_updated"
+	p.RequestID = fmt.Sprintf("%s/subscription/%d/%d", a.base, id, version)
+	p.Time = time.Now().UTC().Format("2006-01-02 15:04:05")
+	p.Site.Name = os.Getenv("GOPAY_SITE_NAME")
+	if p.Site.Name == "" {
+		p.Site.Name = "Buy VPN"
+	}
+	p.Site.URL = a.base + "/"
+	p.Subscription.ID = id
+	if next.Valid && p.Subscription.CancelAtPeriodEnd {
+		p.Subscription.EffectiveAt = next.Time.UTC().Format(time.RFC3339)
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	base := normalOrigin(os.Getenv("GOPAY_V3_ORIGIN"))
+	appID, secret := os.Getenv("GOPAY_V3_APP_ID"), os.Getenv("GOPAY_V3_TOKEN")
+	if base == "" || appID == "" || secret == "" {
+		return "", errors.New("middleware endpoint or credentials are missing")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v3/application/woocommerce/subscription/status", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-App-Id", appID)
+	req.Header.Set("X-App-Token", secret)
+	req.Header.Set("Idempotency-Key", p.RequestID)
+	resp, err := a.hc.Do(req)
+	if err != nil {
+		return "", errors.New("subscription notification network error")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("subscription notification HTTP %d", resp.StatusCode)
+	}
+	var ack struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Processed bool `json:"processed"`
+			Duplicate bool `json:"duplicate"`
+		} `json:"data"`
+	}
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ack); err != nil {
+		return "", errors.New("invalid subscription confirmation response")
+	}
+	if !ack.Data.Processed && !ack.Data.Duplicate {
+		return "", errors.New("middleware did not confirm subscription update")
+	}
+	if ack.Data.Duplicate {
+		return "confirmed duplicate", nil
+	}
+	return "confirmed", nil
+}

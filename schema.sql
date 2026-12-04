@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     legacy boolean NOT NULL DEFAULT false,
     cancel_at_period_end boolean NOT NULL DEFAULT false
 );
+CREATE TABLE IF NOT EXISTS subscription_syncs (
+    subscription_id bigint PRIMARY KEY REFERENCES subscriptions(id) ON DELETE CASCADE,
+    version bigint NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sending','processed','failed')),
+    attempts integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    last_synced_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS subscription_syncs_next ON subscription_syncs(next_at) WHERE status IN ('queued','sending');
 CREATE TABLE IF NOT EXISTS events (
     id text PRIMARY KEY,
     event_type text NOT NULL,
@@ -151,3 +162,6 @@ WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.status='queued';
 INSERT INTO product_syncs(product_id)
 SELECT id FROM products
 ON CONFLICT(product_id) DO NOTHING;
+INSERT INTO subscription_syncs(subscription_id)
+SELECT id FROM subscriptions WHERE cancel_at_period_end AND NOT legacy
+ON CONFLICT(subscription_id) DO NOTHING;

@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v7.css">
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v8.css">
   <script defer src="{{.Prefix}}/assets/console-v5.js"></script>
 </head>
 {{end}}
@@ -200,13 +200,14 @@
 {{template "list-search" .}}
 
         <div class="table-scroll" tabindex="0" aria-label="订阅列表">
-          <table><thead><tr><th>订阅</th><th>首期订单</th><th>状态</th><th>下次扣款（北京时间）</th><th>操作</th></tr></thead>
+          <table><thead><tr><th>订阅</th><th>首期订单</th><th>状态</th><th>下次扣款（北京时间）</th><th>中台状态通知</th><th>操作</th></tr></thead>
           <tbody>{{range .Subscriptions}}<tr>
             <td><strong>#{{.ID}}</strong></td><td>{{if .OrderID}}#{{.OrderID}}{{else}}—{{end}}</td>
-            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td><td class="nowrap">{{.Next}}</td>
-            <td>{{if .Legacy}}历史记录{{else if eq .Status "scheduled_test"}}—{{else if .CancelAtEnd}}期末取消{{else if or (eq .Status "active") (eq .Status "trialing") (eq .Status "past_due")}}
+            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if .CancelAtEnd}}<small>当前周期结束后停止续费</small>{{end}}</td><td class="nowrap">{{.Next}}</td>
+            <td><span class="pill {{subscriptionSyncTone .SyncStatus}}">{{subscriptionSyncLabel .SyncStatus}}</span>{{if .SyncAttempts}}<small>尝试 {{.SyncAttempts}} 次</small>{{end}}{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/subscription/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试通知</button></form>{{end}}</td>
+            <td>{{if .Legacy}}历史记录{{else if eq .Status "scheduled_test"}}—{{else if .CancelAtEnd}}已设期末取消{{else if or (eq .Status "active") (eq .Status "trialing") (eq .Status "past_due")}}
               <form action="{{$.Prefix}}/admin/cancel" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">期末取消</button></form>{{else}}—{{end}}</td>
-          </tr>{{else}}<tr><td class="empty" colspan="5">暂无订阅。</td></tr>{{end}}</tbody></table>
+          </tr>{{else}}<tr><td class="empty" colspan="6">暂无订阅。</td></tr>{{end}}</tbody></table>
         </div>
       {{template "pagination" .}}
 </section>

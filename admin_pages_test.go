@@ -171,6 +171,28 @@ func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
 	}
 }
 
+func TestSubscriptionListShowsCancellationAndMiddlewareState(t *testing.T) {
+	data := map[string]any{
+		"View": "subscriptions", "Prefix": "", "AdminUser": "manager@example.com",
+		"Pager":    pagination{Page: 1, Pages: 1, Size: 10, Total: 1, First: 1, Last: 1},
+		"PageSize": 10, "Return": "/admin/?view=subscriptions&page=1&size=10",
+		"Subscriptions": []subscriptionRow{{
+			ID: 10000003, OrderID: 10000002, Status: "active", Next: "2027-01-03 20:00",
+			CancelAtEnd: true, SyncStatus: "failed", SyncAttempts: 8, SyncResult: "notification HTTP 503",
+		}},
+	}
+	var out bytes.Buffer
+	if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
+		t.Fatal(err)
+	}
+	body := out.String()
+	for _, value := range []string{"中台状态通知", "当前周期结束后停止续费", "中台通知失败", "notification HTTP 503", "重试通知", "已设期末取消"} {
+		if !strings.Contains(body, value) {
+			t.Fatalf("subscription list omitted %q", value)
+		}
+	}
+}
+
 func TestAdminReturnRejectsExternalAndKeepsList(t *testing.T) {
 	a := &app{}
 	for _, target := range []string{"https://bad.example/admin/?view=products", "//bad.example/admin/?view=products", "/other/?view=products"} {

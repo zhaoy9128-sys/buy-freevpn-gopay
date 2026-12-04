@@ -8,11 +8,13 @@
 | --- | --- | --- | --- |
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/product/sync` | 新增或更新商品、套餐、图片和付款链接 | 支付站代码已接入，中台需要实现 |
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/order/paid` | 首次付款和每期订阅续费通知 | 已有，沿用 |
+| 中台 → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 已登录用户请求取消自己的订阅 | 支付站新增 |
+| 支付站 → 中台 | `POST /api/v3/application/woocommerce/subscription/status` | Stripe 确认取消或订阅状态变化后通知 | 中台需要新增 |
 | 支付站 → 中台 | `POST /api/v1/passport/auth/register` | App 设备账号注册 | 已有，正式环境 App 付款后异步调用 |
 | 支付站 → 外部官网 | 每个白名单官网配置的 HTTPS 回调地址 | 网站付款后回传用户和订单 | 独立于中台接口，按官网配置调用 |
 | Stripe → 支付站 | `POST /stripe/webhook` | Stripe 确认付款、续费和订阅状态 | 支付站接收，不能由浏览器回跳代替 |
 
-前三个中台接口使用同一个 `GOPAY_V3_ORIGIN`、`GOPAY_V3_APP_ID` 和 `GOPAY_V3_TOKEN` 配置。请求头如下。
+商品、付款订单和订阅状态这三个支付站到中台的 V3 接口使用同一个 `GOPAY_V3_ORIGIN`、`GOPAY_V3_APP_ID` 和 `GOPAY_V3_TOKEN` 配置。中台到支付站的取消接口也使用相同的 App ID/Token 请求头。请求头如下。
 
 ```http
 X-App-Id: {APP_ID}
@@ -21,6 +23,8 @@ Content-Type: application/json
 ```
 
 密钥只在服务端配置，不放在购买链接、浏览器或请求 JSON 里。
+
+取消接口由中台服务端调用支付站，使用相同的 `X-App-Id`、`X-App-Token`。用户的 App 或浏览器不能直接拿这个 Token 调用。
 
 ## 2. 商品和套餐同步
 
@@ -205,7 +209,116 @@ Stripe webhook 确认付款后，支付站异步调用该接口。单次付款�
 
 重复订单可返回 `duplicate: true`。支付站要求 HTTP 2xx 且 `data.processed` 或 `data.duplicate` 为 `true` 才记录推送成功。中台返回的 `local_order_id` 用于后台日志显示，可不返回，但建议返回以便排查。
 
-## 4. App 设备账号注册
+## 4. 用户取消订阅
+
+用户在已登录的官网或 App 账户页面点击“取消订阅”后，由官网/App 后端调用支付站。不要制作只靠 URL 参数就能取消的公开链接，也不要让客户端保存或发送 `X-App-Token`。
+
+### 中台调用支付站
+
+```http
+POST /api/v3/application/woocommerce/subscription/cancel
+X-App-Id: {APP_ID}
+X-App-Token: {APP_TOKEN}
+Content-Type: application/json
+```
+
+请求示例：
+
+```json
+{
+  "request_id": "cancel-req-20261204-1001",
+  "subscription_id": 10000003,
+  "user": {
+    "userid": "12345",
+    "email": "user@example.com",
+    "device_id": ""
+  }
+}
+```
+
+`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求 Stripe。
+
+App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登录态绑定的 `device_id`。网站用户传登录态中的 `userid`，建议同时传邮箱用于匹配历史订单。不能接受用户在客户端自行填写的其他账号 ID。
+
+取消默认在当前已付费周期结束时生效，当前权益保留到周期结束，不自动退款。相同订阅重复请求会返回当前状态，不会重复取消或退款。`request_id` 用于中台记录用户操作和排查请求，Stripe 侧也会对同一订阅取消请求执行幂等处理。
+
+成功响应：
+
+```json
+{
+  "success": true,
+  "data": {
+    "processed": true,
+    "duplicate": false,
+    "request_id": "cancel-req-20261204-1001",
+    "subscription_id": 10000003,
+    "status": "active",
+    "cancel_at_period_end": true,
+    "effective_at": "2027-01-03T12:00:00Z"
+  }
+}
+```
+
+重复请求返回 `duplicate: true`。成功后中台可在账户页立即显示“已设为期末取消”和 `effective_at`。支付站还会异步发送 Stripe 确认状态，见下一节。
+
+常见 HTTP 状态码：`400` 参数无效，`401` App ID/Token 错误，`403` 订阅不属于该用户，`404` 订阅不存在，`502` Stripe 未能确认取消，`503` 支付配置或数据库暂不可用。收到 `5xx` 时可使用相同 `request_id` 重试。
+
+## 5. 订阅状态通知
+
+支付站通过 Stripe webhook 确认订阅状态变化后调用中台。包括用户请求取消、管理员后台取消，以及 Stripe 侧发生的订阅状态更新。
+
+```http
+POST /api/v3/application/woocommerce/subscription/status
+X-App-Id: {APP_ID}
+X-App-Token: {APP_TOKEN}
+Idempotency-Key: https://buy.freevpn.fyi/subscription/{subscription_id}/{version}
+Content-Type: application/json
+```
+
+请求示例：
+
+```json
+{
+  "event": "woocommerce_subscription_updated",
+  "request_id": "https://buy.freevpn.fyi/subscription/10000003/2",
+  "time": "2026-12-04 12:30:00",
+  "site": {
+    "name": "Buy VPN",
+    "url": "https://buy.freevpn.fyi/"
+  },
+  "subscription": {
+    "subscription_id": 10000003,
+    "status": "active",
+    "cancel_at_period_end": true,
+    "effective_at": "2027-01-03T12:00:00Z"
+  },
+  "user": {
+    "userid": "12345",
+    "email": "user@example.com",
+    "device_id": ""
+  },
+  "test_mode": false
+}
+```
+
+`effective_at` 是期末取消的生效时间。若 `cancel_at_period_end` 为 `false`，`status` 和生效时间代表 Stripe 当前订阅状态。`test_mode: true` 的沙盒状态不得影响正式用户权益。支付站用 `Idempotency-Key` 及 body 中的 `request_id` 标识每个订阅的状态版本。中台应按 `request_id` 幂等更新订阅记录，并同步到该用户的网站/App 账户页。
+
+成功响应：
+
+```json
+{
+  "success": true,
+  "data": {
+    "processed": true,
+    "duplicate": false,
+    "subscription_id": 10000003
+  }
+}
+```
+
+支付站收到 HTTP 2xx 且 `data.processed` 或 `data.duplicate` 为 `true` 才记录通知成功。失败会自动重试，后台订阅页显示回执和失败重试入口。
+
+## 6. App 设备账号注册
 
 正式环境 App 订单在付款确认后会异步调用中台注册接口。沙盒订单不调用。
 
@@ -229,7 +342,7 @@ Content-Type: application/json
 {"status":"success"}
 ```
 
-## 5. 网站付款回传
+## 7. 网站付款回传
 
 网站付款回调不是中台 V3 订单接口。只有 `source=web` 且购买链接包含已白名单配置的 `return_origin` 时，支付站才会调用对应官网的 HTTPS callback。
 
@@ -288,7 +401,7 @@ X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000045
 
 中台不需要重复处理这条官网回调。中台只接收第 3 节的 V3 订单通知。
 
-## 6. Stripe 付款成功和回跳
+## 8. Stripe 付款成功和回跳
 
 官网或 App 先打开第 2 节商品同步返回的支付链接。结账表单随后向支付站提交 `POST /api/payment`，包含 `product`、`source`、`email`、`userid` 或 `device_id`、`subscribe` 和 `scheme_id`，支付站返回 Stripe Checkout URL。这个接口是购买端到支付站的接口，不是中台接口。
 
@@ -297,9 +410,9 @@ X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000045
 3. Stripe 通过 `POST /stripe/webhook` 发送签名事件。支付站验证签名后更新订单状态为已付款，再排队通知中台和符合条件的官网。
 4. 成功页以 webhook 更新的订单状态为准。若 webhook 还在处理中，页面暂时显示确认中并自动查询，不会把仅有浏览器回跳当成付款成功。
 
-Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续费以及订阅状态更新。取消订阅状态目前保存在支付站，不会通过 `/order/paid` 当作付款发送。如果中台需要同步取消、退款或付款失败以撤销权益，应另定状态事件接口，不能伪装成已付款订单。
+Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续费以及订阅状态更新。取消状态通过第 5 节的接口同步，不会伪装成已付款订单。退款和付款失败目前不通过已付款接口发送，如需同步退款或失败状态，应另定事件接口。
 
-## 7. 中台开发验收清单
+## 9. 中台开发验收清单
 
 - 商品同步按 `site.url + product_key` upsert，同一版本重试不会生成重复商品。
 - 更新价格、图片、启用状态、单次付款开关或套餐后，中台数据会更新。
@@ -310,8 +423,12 @@ Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续�
 - 续费订单 `order_id` 每期不同，`subscription_id` 相同，逐期记账。
 - `test_mode: true` 的沙盒订单不会开通正式权益。
 - 商品和订单接口返回 `data.processed` 或 `data.duplicate`，错误使用非 2xx 并返回可排查信息。
+- 取消接口只允许支付站服务端 Token 调用，并验证订阅属于当前登录用户。
+- 用户取消后 Stripe 设置 `cancel_at_period_end=true`，当前周期结束前权益保持有效。
+- 取消接口重复请求幂等，状态通知按 `request_id` 幂等。
+- 中台账户页收到通知后显示期末取消状态和生效时间。
 - 支付站后台能看到商品同步状态、最后回执和重试次数。
 
-## 8. 上线顺序
+## 10. 上线顺序
 
-先部署中台商品同步接口和幂等处理，再部署或启用支付站商品同步。支付站已将所有商品排入首次同步队列，接口暂时不可用时会保留错误并自动重试。之后在支付后台新增或修改商品、套餐，商品数据和购买链接会自动同步到中台。
+中台先实现商品同步、订阅取消和订阅状态接收接口，并将已登录账户页的“取消订阅”按钮接到自己的服务端。支付站已实现商品自动同步和期末取消，接口不可用时会显示失败状态并自动重试。双方部署后，新增商品、付款、续费和取消状态即可同步。

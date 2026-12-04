@@ -14,9 +14,11 @@ import (
 )
 
 type subscriptionRow struct {
-	ID, OrderID         int64
-	Status, Next        string
-	Legacy, CancelAtEnd bool
+	ID, OrderID            int64
+	Status, Next           string
+	Legacy, CancelAtEnd    bool
+	SyncStatus, SyncResult string
+	SyncAttempts           int
 }
 
 type deliveryRow struct {
@@ -279,18 +281,16 @@ func (a *app) cancelSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
-	var stripeID string
-	if err != nil || !a.ready() || a.db.QueryRowContext(r.Context(), "SELECT stripe_id FROM subscriptions WHERE id=$1 AND NOT legacy AND status IN ('active','trialing','past_due')", id).Scan(&stripeID) != nil {
+	if err != nil || id < 1 || !a.ready() {
 		http.Error(w, "Subscription unavailable for cancellation", 400)
 		return
 	}
-	var s stripeSubscription
-	err = a.stripe(r.Context(), "POST", "subscriptions/"+url.PathEscape(stripeID), url.Values{"cancel_at_period_end": {"true"}}, "gopay-cancel-"+strconv.FormatInt(id, 10), &s)
+	_, err = a.cancelSubscriptionForOwner(r.Context(), id, "admin")
 	if err != nil {
-		http.Error(w, "Stripe did not update the subscription", 502)
+		http.Error(w, "Stripe did not update the subscription", http.StatusBadGateway)
 		return
 	}
-	a.mutate(w, r, "cancel subscription at period end", strconv.FormatInt(id, 10), "UPDATE subscriptions SET cancel_at_period_end=$2,status=$3,next_payment=$4 WHERE id=$1", id, s.CancelAtPeriodEnd, s.Status, periodEnd(s))
+	http.Redirect(w, r, a.adminReturn(r, "subscriptions"), http.StatusSeeOther)
 }
 
 func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, query string, args ...any) {
@@ -322,7 +322,7 @@ func (a *app) mutate(w http.ResponseWriter, r *http.Request, action, detail, que
 	}
 	section := map[string]string{
 		"save product": "products", "save plan": "products", "save website": "sites",
-		"retry delivery": "deliveries", "retry catalog sync": "products", "cancel subscription at period end": "subscriptions",
+		"retry delivery": "deliveries", "retry catalog sync": "products", "retry subscription sync": "subscriptions", "cancel subscription at period end": "subscriptions",
 	}[action]
 	if action == "save plan" {
 		target, _ := url.Parse(a.adminReturn(r, "products"))
