@@ -15,7 +15,7 @@ type pagination struct {
 	Previous, Next                        string
 }
 
-func paymentDeliveryState(orderStatus string, testMode bool, legacy bool, deliveryStatus string, applicable bool, successLabel string) (string, string) {
+func paymentDeliveryState(orderStatus string, showSandboxDelivery bool, legacy bool, deliveryStatus string, applicable bool, successLabel string) (string, string) {
 	if !applicable {
 		return "不适用", "gray"
 	}
@@ -28,19 +28,22 @@ func paymentDeliveryState(orderStatus string, testMode bool, legacy bool, delive
 		}
 		return "待付款", "gray"
 	}
-	if testMode && deliveryStatus == "sandbox" {
-		return "沙盒隔离", "violet"
+	if deliveryStatus == "sandbox" {
+		if showSandboxDelivery {
+			return "沙盒隔离", "violet"
+		}
+		return "未推送（沙盒隔离）", "gray"
 	}
 	if deliveryStatus == "" {
 		return "未排队", "gray"
 	}
 	if deliveryStatus == "processed" || deliveryStatus == "duplicate" {
-		if testMode {
+		if showSandboxDelivery {
 			return "沙盒推送成功", "violet"
 		}
 		return successLabel, "green"
 	}
-	if testMode {
+	if showSandboxDelivery {
 		return "沙盒 · " + adminStatusLabel(deliveryStatus), adminStatusTone(deliveryStatus)
 	}
 	return adminStatusLabel(deliveryStatus), adminStatusTone(deliveryStatus)
@@ -227,7 +230,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			var p paymentLogRow
 			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult, &p.SubscriptionID, &p.SubscriptionPurchase)
 			p.StripeLabel, p.StripeTone = paymentStripeState(p.Status, p.StripeRef, p.Legacy)
-			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.MiddlewareStatus, true, "推送成功")
+			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, false, p.Legacy, p.MiddlewareStatus, true, "中台推送成功")
 			p.WebsiteApplicable = p.Source == "web" && p.Origin != ""
 			p.WebsiteLabel, p.WebsiteTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.WebsiteStatus, p.WebsiteApplicable, "回传成功")
 			paymentLogs = append(paymentLogs, p)

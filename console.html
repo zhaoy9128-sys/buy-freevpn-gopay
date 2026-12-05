@@ -280,7 +280,7 @@
             <td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "app"}}App{{else if eq .Source "web"}}网站{{else}}{{.Source}}{{end}}</small>{{if .UserID}}<small>用户 ID {{.UserID}}</small>{{end}}</td>
             <td class="nowrap"><strong>{{upper .Currency}} {{money .Amount}}</strong></td>
             <td><span class="pill {{.StripeTone}}">{{.StripeLabel}}</span>{{if .Method}}<small>{{methodLabel .Method}}</small>{{end}}{{if .StripeRef}}<small class="payment-reference" title="{{.StripeRef}}">{{.StripeRef}}</small>{{end}}</td>
-            <td><span class="pill {{.MiddlewareTone}}">{{.MiddlewareLabel}}</span>{{if .MiddlewareAttempts}}<small>尝试 {{.MiddlewareAttempts}} 次</small>{{end}}{{if .MiddlewareResult}}<small class="payment-result">{{.MiddlewareResult}}</small>{{end}}</td>
+            <td><span class="pill {{.MiddlewareTone}}">{{.MiddlewareLabel}}</span>{{if .MiddlewareAttempts}}<small>尝试 {{.MiddlewareAttempts}} 次</small>{{end}}{{if .MiddlewareResult}}<small class="payment-result">{{if eq .MiddlewareResult "confirmed by middleware"}}中台已确认接收{{else}}{{.MiddlewareResult}}{{end}}</small>{{end}}</td>
             <td><span class="pill {{.WebsiteTone}}">{{.WebsiteLabel}}</span>{{if .Origin}}<small class="payment-reference" title="{{.Origin}}">{{.Origin}}</small>{{end}}{{if .WebsiteAttempts}}<small>尝试 {{.WebsiteAttempts}} 次</small>{{end}}{{if .WebsiteResult}}<small class="payment-result">{{.WebsiteResult}}</small>{{end}}</td>
             <td class="nowrap"><small>下单 {{adminTime .CreatedAt}}</small><small>付款 {{adminTime .PaidAt}}</small></td>
           </tr>{{else}}<tr><td class="empty" colspan="8">{{if .Query}}没有找到匹配的支付记录。{{else}}暂无支付记录。{{end}}</td></tr>{{end}}</tbody></table>

@@ -107,9 +107,9 @@ func TestPaymentLogRendersStripeAndDeliveryStates(t *testing.T) {
 		"PaymentLogs": []paymentLogRow{{
 			ID: 10000001, Amount: 209, Currency: "usd", Status: "completed", Source: "web",
 			Name: "ShadowGoVPN-VIP-Week", Slug: "shadowgovpn-vip-week", Email: "buyer@example.com",
-			StripeRef: "pi_test", StripeLabel: "已确认", StripeTone: "green", Method: "stripe",
-			MiddlewareLabel: "推送成功", MiddlewareTone: "green", MiddlewareAttempts: 1,
-			MiddlewareResult: "confirmed, middleware order 431",
+			StripeRef: "pi_test", StripeLabel: "已确认", StripeTone: "green", Method: "stripe", TestMode: true,
+			MiddlewareLabel: "中台推送成功", MiddlewareTone: "green", MiddlewareAttempts: 1,
+			MiddlewareResult: "confirmed by middleware",
 			WebsiteLabel:     "失败", WebsiteTone: "red", WebsiteAttempts: 3, WebsiteResult: "notification HTTP 500",
 			CreatedAt: paidAt, PaidAt: sql.NullTime{Time: paidAt, Valid: true},
 		}},
@@ -120,8 +120,8 @@ func TestPaymentLogRendersStripeAndDeliveryStates(t *testing.T) {
 	}
 	body := out.String()
 	for _, value := range []string{
-		"支付日志", "Stripe 付款", "中台 V3", "官网回传", "已确认", "推送成功",
-		"confirmed, middleware order 431", "notification HTTP 500",
+		"支付日志", "Stripe 付款", "中台 V3", "官网回传", "已确认", "中台推送成功",
+		"中台已确认接收", "notification HTTP 500", "沙盒",
 		"2026-12-03 09:02:03",
 	} {
 		if !strings.Contains(body, value) {
@@ -136,19 +136,19 @@ func TestPaymentLogRendersStripeAndDeliveryStates(t *testing.T) {
 func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, delivery string
-		test, legacy, applies  bool
+		legacy, applies        bool
 		want                   string
 	}{
-		{"test order", "completed", "sandbox", true, false, true, "沙盒隔离"},
-		{"queued test order", "completed", "queued", true, false, true, "沙盒 · 待发送"},
-		{"not paid", "pending", "", false, false, true, "待付款"},
-		{"failed payment", "failed", "", false, false, true, "未付款"},
-		{"no website callback", "completed", "", false, false, false, "不适用"},
-		{"legacy delivery", "completed", "", false, true, true, "历史未记录"},
-		{"failed delivery", "completed", "failed", false, false, true, "失败"},
+		{"isolated order", "completed", "sandbox", false, true, "未推送（沙盒隔离）"},
+		{"queued order", "completed", "queued", false, true, "待发送"},
+		{"not paid", "pending", "", false, true, "待付款"},
+		{"failed payment", "failed", "", false, true, "未付款"},
+		{"no website callback", "completed", "", false, false, "不适用"},
+		{"legacy delivery", "completed", "", true, true, "历史未记录"},
+		{"failed delivery", "completed", "failed", false, true, "失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			label, _ := paymentDeliveryState(tc.status, tc.test, tc.legacy, tc.delivery, tc.applies, "推送成功")
+			label, _ := paymentDeliveryState(tc.status, false, tc.legacy, tc.delivery, tc.applies, "中台推送成功")
 			if label != tc.want {
 				t.Fatalf("got %q, want %q", label, tc.want)
 			}
@@ -160,14 +160,16 @@ func TestPaymentLogStatusLabelsDoNotOverstateDelivery(t *testing.T) {
 	if label, _ := paymentStripeState("pending", "cs_test_123", false); label != "待付款" {
 		t.Fatalf("open Stripe session showed %q", label)
 	}
-	if label, _ := paymentDeliveryState("completed", false, false, "processed", true, "推送成功"); label != "推送成功" {
-		t.Fatalf("confirmed middleware delivery showed %q", label)
+	for _, status := range []string{"processed", "duplicate"} {
+		if label, tone := paymentDeliveryState("completed", false, false, status, true, "中台推送成功"); label != "中台推送成功" || tone != "green" {
+			t.Fatalf("middleware delivery %q showed %q (%s)", status, label, tone)
+		}
 	}
 	if label, _ := paymentDeliveryState("completed", false, false, "processed", true, "回传成功"); label != "回传成功" {
 		t.Fatalf("confirmed website callback showed %q", label)
 	}
-	if label, _ := paymentDeliveryState("completed", true, false, "processed", true, "推送成功"); label != "沙盒推送成功" {
-		t.Fatalf("confirmed sandbox delivery showed %q", label)
+	if label, _ := paymentDeliveryState("completed", true, false, "processed", true, "回传成功"); label != "沙盒推送成功" {
+		t.Fatalf("sandbox website callback showed %q", label)
 	}
 }
 
