@@ -150,9 +150,9 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Select a subscription plan", 400)
 			return
 		}
-	case "0":
+	case "", "0":
 		if !p.OneTime {
-			http.Error(w, "This product requires a subscription", 400)
+			http.Error(w, "One-time payment is unavailable for this product", 400)
 			return
 		}
 	default:
@@ -201,10 +201,15 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 		return session, err
 	}
 	id := strconv.FormatInt(o.ID, 10)
+	cancelQuery := url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}}
+	if o.Period != "" {
+		cancelQuery.Set("subscribe", "1")
+		cancelQuery.Set("scheme_id", o.Scheme)
+	}
 	v := url.Values{
 		"mode":                                   {"payment"},
 		"success_url":                            {a.base + a.prefix + "/stripe/return?key=" + o.Key + "&session_id={CHECKOUT_SESSION_ID}"},
-		"cancel_url":                             {a.base + a.prefix + "/checkout/?" + url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}, "scheme_id": {o.Scheme}, "subscribe": {strconv.Itoa(boolNumber(o.Period != ""))}}.Encode()},
+		"cancel_url":                             {a.base + a.prefix + "/checkout/?" + cancelQuery.Encode()},
 		"client_reference_id":                    {id},
 		"metadata[gopay_order]":                  {id},
 		"line_items[0][quantity]":                {"1"},
@@ -238,13 +243,6 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	}
 	_, err = a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=$2 WHERE id=$1 AND (stripe_session IS NULL OR stripe_session=$2)", o.ID, session.ID)
 	return session, err
-}
-
-func boolNumber(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func (a *app) receipt(w http.ResponseWriter, r *http.Request) {

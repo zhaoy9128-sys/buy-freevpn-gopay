@@ -173,7 +173,7 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_currency text;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_period text;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS migration_interval integer;
 UPDATE deliveries AS d SET status='sandbox' FROM orders AS o
-WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.status='queued';
+WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.destination='website' AND d.status='queued';
 INSERT INTO product_syncs(product_id)
 SELECT id FROM products
 ON CONFLICT(product_id) DO NOTHING;

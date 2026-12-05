@@ -360,10 +360,18 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subscribe := q.Get("subscribe")
-	if subscribe == "" && !p.OneTime {
-		subscribe = "1"
-	}
-	if subscribe != "" && subscribe != "0" && subscribe != "1" {
+	switch subscribe {
+	case "", "0":
+		if !p.OneTime {
+			http.Error(w, "One-time payment is unavailable for this product", 400)
+			return
+		}
+	case "1":
+		if len(p.Plans) == 0 {
+			http.Error(w, "Subscription is unavailable for this product", 400)
+			return
+		}
+	default:
 		http.Error(w, "Invalid purchase type", 400)
 		return
 	}
