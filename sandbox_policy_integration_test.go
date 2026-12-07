@@ -207,4 +207,5 @@ func TestSandboxPolicyDatabaseLifecycle(t *testing.T) {
 			t.Fatalf("admin %s: %d %s", view, w.Code, w.Body.String())
 		}
 	}
+	testBatchCancellationAndPurchaseRules(t, &a)
 }

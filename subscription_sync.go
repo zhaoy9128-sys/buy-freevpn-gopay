@@ -210,23 +210,8 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 		req.RequestID = token()
 	}
 	if req.SubscriptionID == 0 {
-		var err error
-		// The wrapper selects the configured Stripe mode, except on the sandbox route.
-		req.SubscriptionID, err = a.resolveCancellationSubscription(r.Context(), req, a.isSandbox())
-		switch {
-		case errors.Is(err, errAmbiguousSubscription):
-			http.Error(w, "Multiple subscriptions match this buyer. Provide subscription_id.", http.StatusConflict)
-			return
-		case errors.Is(err, errCancellationRequestReused):
-			http.Error(w, "Request ID already belongs to another buyer", http.StatusConflict)
-			return
-		case errors.Is(err, sql.ErrNoRows):
-			http.Error(w, "Subscription not found", http.StatusNotFound)
-			return
-		case err != nil:
-			http.Error(w, "Subscription lookup failed", http.StatusServiceUnavailable)
-			return
-		}
+		a.cancelAllSubscriptions(w, r, req)
+		return
 	}
 	var testMode bool
 	err := a.db.QueryRowContext(r.Context(), `
@@ -319,7 +304,7 @@ func (a *app) cancelSubscriptionForOwner(ctx context.Context, id int64, requestI
 	if currentStatus == "canceled" || currentStatus == "cancelled" {
 		return subscriptionCancelResult{Status: currentStatus, CancelAtPeriodEnd: false, AlreadyRequested: true}, nil
 	}
-	if currentStatus != "active" && currentStatus != "trialing" && currentStatus != "past_due" {
+	if currentStatus != "active" && currentStatus != "trialing" && currentStatus != "past_due" && currentStatus != "unpaid" && currentStatus != "paused" {
 		return result, errors.New("subscription is not cancellable")
 	}
 	var s stripeSubscription

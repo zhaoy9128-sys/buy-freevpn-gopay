@@ -160,7 +160,11 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent,allow_test_entitlements) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,($17 AND s.allow_test_entitlements) FROM payment_settings s WHERE s.id=true ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox(), o.RecurringAmount, o.FirstDiscount)
+	err = a.reserveOrder(ctx, o, a.isSandbox())
+	if errors.Is(err, errDuplicateSubscription) {
+		http.Error(w, "An active subscription or pending subscription checkout already exists for this product. Please use your existing subscription or checkout.", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "Unable to create order", 503)
 		return

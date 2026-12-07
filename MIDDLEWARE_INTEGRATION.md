@@ -4,7 +4,17 @@
 
 ## 沙盒测试权益开关（2026-12-07 新增）
 
-取消订阅兼容说明：已通过登录校验的设备取消请求，也可以匹配历史 `source=web`、`device_id` 为空且账单邮箱等于 `{device_id}@apple.com` 的订单。若订单有其他明确设备 ID，不使用邮箱覆盖。多个有效订阅仍返回 HTTP 409，需要提供 `subscription_id`；不会自动选择最新一笔或批量取消。
+取消订阅兼容说明：已通过登录校验的设备取消请求，也可以匹配历史 `source=web`、`device_id` 为空且账单邮箱等于 `{device_id}@apple.com` 的订单。若订单有其他明确设备 ID，不使用邮箱覆盖。不传 `subscription_id` 时取消当前支付环境下该用户全部有效订阅的后续自动续费（包括不同商品），本期权益保留。传 ID 时仅取消指定订阅。
+
+### 批量取消与防重复订阅（2026-12-07 更新）
+
+原设备或邮箱请求不变，无需新增参数。不传订阅 ID 的成功响应为：
+```json
+{"success":true,"data":{"processed":true,"duplicate":false,"request_id":"example-batch-request","scope":"all","total":2,"succeeded":2,"failed":0,"cancel_at_period_end":true,"subscriptions":[{"subscription_id":10000021,"processed":true,"duplicate":false,"status":"active","cancel_at_period_end":true,"effective_at":"2026-12-14T08:00:00Z"},{"subscription_id":10000022,"processed":true,"duplicate":false,"status":"active","cancel_at_period_end":true,"effective_at":"2026-12-14T08:00:00Z"}]}}
+```
+部分失败返回 HTTP 502，`success=false`、`data.processed=false`，逐笔结果在 `data.subscriptions`，失败项有 `error`。请保存并复用返回的 `request_id` 重试；目标集合固定，不会取消该请求后新增的订阅。每笔取消成功后分别发送订阅状态通知给中台。不再因匹配多笔返回 409；409 仍用于请求标识归属冲突。
+
+同一邮箱或设备、同一商品、同一环境不允许重复购买有效订阅，且进行中的付款也会拦截，返回 HTTP 409。不同商品、单次付款、不同环境不受此规则影响。已设为期末取消但仍有效的订阅继续拦截，实际结束后可重新订阅。此规则不自动取消升级前已有重复订阅。
 
 支付后台 → 支付设置 → 沙盒测试权益，默认关闭。该开关仅对保存后新创建的沙盒订单生效；订单创建时保存设置，后续重试、续费及订阅状态通知沿用首期设置。旧订单不自动补推。关闭全局开关不会撤销已创建测试订阅的权益；请另外取消该订阅。
 
@@ -253,7 +263,7 @@ Content-Type: application/json
 }
 ```
 
-邮箱账户使用 `"user": {"email": "buyer@example.com"}`。App 可以省略 `request_id`，由支付站自动生成并在响应中返回。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。多笔订阅匹配返回 409，指定 `subscription_id` 后提交。重试可带上响应中的 `request_id`，固定操作最初选中的订阅。
+邮箱账户使用 `"user": {"email": "buyer@example.com"}`。App 可以省略 `request_id`，由支付站自动生成并在响应中返回。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。不传订阅 ID 时批量取消匹配的全部有效订阅，响应格式见本文“批量取消与防重复订阅”。重试请复用响应中的 `request_id`，固定最初的目标集合。
 
 ### 中台调用支付站
 
@@ -280,7 +290,7 @@ Content-Type: application/json
 
 `subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。传入订阅 ID 时，`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求 Stripe。
 
-也可以省略 `subscription_id`，并在 `user` 中传入付款邮箱 `email` 或设备 ID `device_id`。支付站在当前支付环境查询可取消的订阅，只有一笔匹配时才提交。多笔匹配返回 HTTP 409，由用户选定订阅后用对应 `subscription_id` 提交。相同 `request_id` 的重试会继续操作最初选中的订阅。
+也可以省略 `subscription_id`，并在 `user` 中传入付款邮箱 `email` 或设备 ID `device_id`。支付站取消当前支付环境匹配的全部有效订阅的后续自动扣款，本期权益保留。相同 `request_id` 的重试继续操作最初选中的目标集合。传入订阅 ID 时仅取消指定一笔。
 
 App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登录态绑定的 `device_id`。网站用户传登录态中的 `userid`，建议同时传邮箱用于匹配历史订单。不能接受用户在客户端自行填写的其他账号 ID。
 
