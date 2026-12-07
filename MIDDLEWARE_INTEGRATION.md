@@ -225,12 +225,11 @@ Content-Type: application/json
 
 ```json
 {
-  "request_id": "app-cancel-20261207-1001",
   "user": {"device_id": "device-abc123"}
 }
 ```
 
-邮箱账户使用 `"user": {"email": "buyer@example.com"}`。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。多笔订阅匹配返回 409，指定 `subscription_id` 后提交。相同操作的重试沿用原 `request_id`。
+邮箱账户使用 `"user": {"email": "buyer@example.com"}`。App 可以省略 `request_id`，由支付站自动生成并在响应中返回。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。多笔订阅匹配返回 409，指定 `subscription_id` 后提交。重试可带上响应中的 `request_id`，固定操作最初选中的订阅。
 
 ### 中台调用支付站
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -67,7 +68,7 @@ func TestCancellationLoginDoesNotForwardCredentialsAcrossRedirect(t *testing.T) 
 	}
 }
 
-func TestValidateSubscriptionCancelRequestRequiresBoundUserAndRequestID(t *testing.T) {
+func TestValidateSubscriptionCancelRequestRequiresBoundUser(t *testing.T) {
 	var req subscriptionCancelRequest
 	req.RequestID = "cancel-request-1001"
 	req.SubscriptionID = 10000003
@@ -101,6 +102,33 @@ func TestValidateSubscriptionCancelRequestRequiresBoundUserAndRequestID(t *testi
 	req.User.DeviceID = "device-test-123"
 	if !validateSubscriptionCancelRequest(req) {
 		t.Fatal("cancellation by device ID was rejected")
+	}
+	req.RequestID = ""
+	if !validateSubscriptionCancelRequest(req) {
+		t.Fatal("device cancellation without request ID was rejected")
+	}
+	req.User.DeviceID = ""
+	req.User.Email = "buyer@example.com"
+	if !validateSubscriptionCancelRequest(req) {
+		t.Fatal("email cancellation without request ID was rejected")
+	}
+}
+
+func TestCancellationWithoutRequestIDStillVerifiesLogin(t *testing.T) {
+	for _, buyer := range []string{`{"device_id":"test-device"}`, `{"email":"buyer@example.com"}`} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		t.Setenv("GOPAY_V3_ORIGIN", server.URL)
+		a := app{hc: server.Client()}
+		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"user":`+buyer+`}`))
+		r.Header.Set("Authorization", "expired-test-login")
+		w := httptest.NewRecorder()
+		a.cancelSubscriptionAPI(w, r)
+		server.Close()
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("request without ID returned %d, want login verification failure", w.Code)
+		}
 	}
 }
 

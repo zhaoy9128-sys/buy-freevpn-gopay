@@ -204,6 +204,9 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.RequestID == "" {
+		req.RequestID = token()
+	}
 	if req.SubscriptionID == 0 {
 		var err error
 		// The wrapper selects the configured Stripe mode, except on the sandbox route.
@@ -388,7 +391,7 @@ func subscriptionSyncTone(status string) string {
 }
 
 func validateSubscriptionCancelRequest(req subscriptionCancelRequest) bool {
-	if req.SubscriptionID < 0 || len(req.RequestID) < 8 || len(req.RequestID) > 128 || !idRE.MatchString(req.RequestID) {
+	if req.SubscriptionID < 0 || (req.RequestID != "" && (len(req.RequestID) < 8 || len(req.RequestID) > 128 || !idRE.MatchString(req.RequestID))) {
 		return false
 	}
 	if req.User.UserID != "" && (req.User.UserID == "0" || !idRE.MatchString(req.User.UserID)) {
