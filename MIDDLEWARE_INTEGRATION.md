@@ -237,7 +237,9 @@ Content-Type: application/json
 }
 ```
 
-`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求 Stripe。
+`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。传入订阅 ID 时，`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求 Stripe。
+
+也可以省略 `subscription_id`，并在 `user` 中传入付款邮箱 `email` 或设备 ID `device_id`。支付站在当前支付环境查询可取消的订阅，只有一笔匹配时才提交。多笔匹配返回 HTTP 409，由用户选定订阅后用对应 `subscription_id` 提交。相同 `request_id` 的重试会继续操作最初选中的订阅。
 
 App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登录态绑定的 `device_id`。网站用户传登录态中的 `userid`，建议同时传邮箱用于匹配历史订单。不能接受用户在客户端自行填写的其他账号 ID。
 

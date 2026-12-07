@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS subscription_syncs (
     last_synced_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS subscription_syncs_next ON subscription_syncs(next_at) WHERE status IN ('queued','sending');
+CREATE TABLE IF NOT EXISTS subscription_cancel_targets (
+    request_id text PRIMARY KEY,
+    subscription_id bigint NOT NULL REFERENCES subscriptions(id),
+    user_id text NOT NULL,
+    email text NOT NULL,
+    device_id text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id text PRIMARY KEY,
     event_type text NOT NULL,

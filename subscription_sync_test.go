@@ -25,6 +25,21 @@ func TestValidateSubscriptionCancelRequestRequiresBoundUserAndRequestID(t *testi
 	if validateSubscriptionCancelRequest(req) {
 		t.Fatal("short request ID was accepted")
 	}
+	req.RequestID = "cancel-request-1002"
+	req.SubscriptionID = 0
+	if validateSubscriptionCancelRequest(req) {
+		t.Fatal("identity-only cancellation requires an email or device ID")
+	}
+	req.User.UserID = ""
+	req.User.Email = "buyer@example.com"
+	if !validateSubscriptionCancelRequest(req) {
+		t.Fatal("cancellation by email was rejected")
+	}
+	req.User.Email = ""
+	req.User.DeviceID = "device-test-123"
+	if !validateSubscriptionCancelRequest(req) {
+		t.Fatal("cancellation by device ID was rejected")
+	}
 }
 
 func TestMiddlewareCredentialsMatchUsesBothV3Headers(t *testing.T) {

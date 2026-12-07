@@ -28,6 +28,56 @@ type subscriptionCancelRequest struct {
 	} `json:"user"`
 }
 
+var errAmbiguousSubscription = errors.New("multiple subscriptions match this buyer")
+var errCancellationRequestReused = errors.New("cancellation request ID belongs to another buyer")
+
+// Match the same buyer fields for explicit IDs and identity-only requests.
+const subscriptionBuyerMatch = `
+	AND ($2='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND o.user_id=$2))
+	AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id)
+		AND (lower(o.email)=$3 OR (o.source='app' AND o.device_id<>'' AND lower(o.device_id || '@apple.com')=$3))))
+	AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.device_id)=$4))`
+
+func (a *app) resolveCancellationSubscription(ctx context.Context, req subscriptionCancelRequest, testMode bool) (int64, error) {
+	var id int64
+	var matches bool
+	var candidateCount int
+	// A retry stays attached to the originally selected subscription, even if it has since ended.
+	err := a.db.QueryRowContext(ctx, `
+		WITH candidates AS (
+			SELECT s.id FROM subscriptions s JOIN orders initial ON initial.id=s.initial_order_id
+			WHERE NOT s.legacy AND initial.test_mode=$5 AND s.stripe_id IS NOT NULL
+			AND s.status IN ('active','trialing','past_due')`+subscriptionBuyerMatch+`
+			ORDER BY s.id LIMIT 2
+		), saved AS (
+			INSERT INTO subscription_cancel_targets(request_id,subscription_id,user_id,email,device_id)
+			SELECT $1,min(id),$2,$3,$4 FROM candidates HAVING count(*)=1
+			ON CONFLICT(request_id) DO UPDATE SET request_id=EXCLUDED.request_id
+			RETURNING subscription_id,user_id,email,device_id
+		), target AS (
+			SELECT * FROM saved
+			UNION ALL
+			SELECT subscription_id,user_id,email,device_id FROM subscription_cancel_targets
+			WHERE request_id=$1 AND NOT EXISTS(SELECT 1 FROM saved)
+		)
+		SELECT coalesce((SELECT subscription_id FROM target),0),
+		       coalesce((SELECT user_id=$2 AND email=$3 AND device_id=$4 FROM target),false),
+		       (SELECT count(*) FROM candidates)`, req.RequestID, req.User.UserID, req.User.Email, req.User.DeviceID, testMode).Scan(&id, &matches, &candidateCount)
+	if err != nil {
+		return 0, err
+	}
+	if id == 0 {
+		if candidateCount > 1 {
+			return 0, errAmbiguousSubscription
+		}
+		return 0, sql.ErrNoRows
+	}
+	if !matches {
+		return 0, errCancellationRequestReused
+	}
+	return id, nil
+}
+
 type subscriptionSyncPayload struct {
 	Event     string `json:"event"`
 	RequestID string `json:"request_id"`
@@ -77,6 +127,27 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid cancellation request", http.StatusBadRequest)
 		return
 	}
+	req.User.Email = strings.ToLower(strings.TrimSpace(req.User.Email))
+	req.User.DeviceID = strings.ToLower(req.User.DeviceID)
+	if req.SubscriptionID == 0 {
+		var err error
+		// The wrapper selects the configured Stripe mode, except on the sandbox route.
+		req.SubscriptionID, err = a.resolveCancellationSubscription(r.Context(), req, a.isSandbox())
+		switch {
+		case errors.Is(err, errAmbiguousSubscription):
+			http.Error(w, "Multiple subscriptions match this buyer. Provide subscription_id.", http.StatusConflict)
+			return
+		case errors.Is(err, errCancellationRequestReused):
+			http.Error(w, "Request ID already belongs to another buyer", http.StatusConflict)
+			return
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "Subscription not found", http.StatusNotFound)
+			return
+		case err != nil:
+			http.Error(w, "Subscription lookup failed", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	var testMode bool
 	err := a.db.QueryRowContext(r.Context(), `
 		SELECT o.test_mode FROM subscriptions s
@@ -93,12 +164,8 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 	var owned bool
 	err = a.db.QueryRowContext(r.Context(), `
 		SELECT EXISTS(
-			SELECT 1 FROM subscriptions s WHERE s.id=$1 AND NOT s.legacy
-			AND ($2='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND o.user_id=$2))
-			AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id)
-				AND (lower(o.email)=lower($3) OR (o.source='app' AND o.device_id<>'' AND lower(o.device_id || '@apple.com')=lower($3)))))
-			AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.device_id)=lower($4)))
-		)`, req.SubscriptionID, req.User.UserID, req.User.Email, strings.ToLower(req.User.DeviceID)).Scan(&owned)
+			SELECT 1 FROM subscriptions s WHERE s.id=$1 AND NOT s.legacy`+subscriptionBuyerMatch+`
+		)`, req.SubscriptionID, req.User.UserID, req.User.Email, req.User.DeviceID).Scan(&owned)
 	if err != nil {
 		http.Error(w, "Subscription ownership check failed", http.StatusServiceUnavailable)
 		return
@@ -246,7 +313,7 @@ func subscriptionSyncTone(status string) string {
 }
 
 func validateSubscriptionCancelRequest(req subscriptionCancelRequest) bool {
-	if req.SubscriptionID < 1 || len(req.RequestID) < 8 || len(req.RequestID) > 128 || !idRE.MatchString(req.RequestID) {
+	if req.SubscriptionID < 0 || len(req.RequestID) < 8 || len(req.RequestID) > 128 || !idRE.MatchString(req.RequestID) {
 		return false
 	}
 	if req.User.UserID != "" && (req.User.UserID == "0" || !idRE.MatchString(req.User.UserID)) {
@@ -258,7 +325,7 @@ func validateSubscriptionCancelRequest(req subscriptionCancelRequest) bool {
 	if req.User.DeviceID != "" && !deviceRE.MatchString(strings.ToLower(req.User.DeviceID)) {
 		return false
 	}
-	return req.User.UserID != "" || req.User.Email != "" || req.User.DeviceID != ""
+	return req.User.Email != "" || req.User.DeviceID != "" || (req.SubscriptionID > 0 && req.User.UserID != "")
 }
 
 func (a *app) retrySubscriptionSync(w http.ResponseWriter, r *http.Request) {
