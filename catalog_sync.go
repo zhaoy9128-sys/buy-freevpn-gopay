@@ -121,7 +121,11 @@ func catalogPaymentLinks(base string, p product, scheme string, enabled bool) (w
 	}
 	webQuery := "product=" + p.Slug + "&source=web&email={email}&userid={userid}"
 	appQuery := "product=" + p.Slug + "&source=app&device_id={device_id}"
-	if scheme != "" {
+	if scheme == "" {
+		// The middleware validates the purchase mode on catalog link templates.
+		webQuery += "&subscribe=0"
+		appQuery += "&subscribe=0"
+	} else {
 		webQuery += "&subscribe=1&scheme_id=" + scheme
 		appQuery += "&subscribe=1&scheme_id=" + scheme
 	}

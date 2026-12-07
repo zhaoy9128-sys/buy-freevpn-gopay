@@ -13,10 +13,10 @@ import (
 func TestCatalogPaymentLinksUseProductionSlugTemplates(t *testing.T) {
 	p := product{Slug: "goxvpn-vip-week", Active: true, OneTime: true}
 	web, app := catalogPaymentLinks("https://buy.freevpn.fyi", p, "", true)
-	if web != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}" {
+	if web != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0" {
 		t.Fatalf("unexpected web one-time link %q", web)
 	}
-	if app != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}" {
+	if app != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0" {
 		t.Fatalf("unexpected app one-time link %q", app)
 	}
 	web, app = catalogPaymentLinks("https://buy.freevpn.fyi", p, "month_1", true)

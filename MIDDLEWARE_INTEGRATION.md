@@ -63,8 +63,8 @@ POST /api/v3/application/woocommerce/product/sync
       "amount_minor": 299
     },
     "payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}",
-      "one_time_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}"
+      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0",
+      "one_time_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0"
     },
     "plans": [
       {
@@ -92,7 +92,7 @@ POST /api/v3/application/woocommerce/product/sync
 
 - 网站单次付款使用 `source=web&email={email}`，可附加 `userid={userid}`。
 - App 单次付款使用 `source=app&device_id={device_id}`。
-- 省略 `subscribe` 默认单次付款，旧链接的 `subscribe=0` 也有效。
+- 中台商品同步的单次付款链接模板带 `subscribe=0`。用户直接访问结账页时也可以省略 `subscribe`，默认单次付款。
 - 订阅链接追加 `subscribe=1`。只有一个启用周期时自动选中，多个周期可追加 `scheme_id={scheme_id}` 预选。
 - 网站如需付款后回到来源官网，运行时附加 `return_origin={官网Origin}`。该 Origin 必须先在支付站配置白名单。
 
