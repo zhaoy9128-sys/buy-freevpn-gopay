@@ -18,8 +18,9 @@ import (
 
 type stripeConfig struct{ Key, Webhook, Publishable string }
 type paymentConfig struct {
-	Mode        string
-	Credentials map[string]stripeConfig
+	Mode                  string
+	AllowTestEntitlements bool
+	Credentials           map[string]stripeConfig
 }
 type stripeSettingsView struct{ Mode, KeyMask, WebhookMask, Publishable, WebhookURL string }
 
@@ -84,7 +85,7 @@ func (a *app) seedPaymentSettings(ctx context.Context) error {
 }
 func (a *app) loadPaymentConfig(ctx context.Context) (paymentConfig, error) {
 	cfg := paymentConfig{Credentials: map[string]stripeConfig{}}
-	rows, err := a.db.QueryContext(ctx, "SELECT s.mode,c.mode,c.secret_key,c.webhook_secret,c.publishable_key FROM payment_settings s CROSS JOIN stripe_credentials c WHERE s.id=true")
+	rows, err := a.db.QueryContext(ctx, "SELECT s.mode,c.mode,c.secret_key,c.webhook_secret,c.publishable_key,s.allow_test_entitlements FROM payment_settings s CROSS JOIN stripe_credentials c WHERE s.id=true")
 	if err != nil {
 		return cfg, err
 	}
@@ -93,7 +94,7 @@ func (a *app) loadPaymentConfig(ctx context.Context) (paymentConfig, error) {
 		var mode string
 		var key, webhook []byte
 		var c stripeConfig
-		if err = rows.Scan(&cfg.Mode, &mode, &key, &webhook, &c.Publishable); err != nil {
+		if err = rows.Scan(&cfg.Mode, &mode, &key, &webhook, &c.Publishable, &cfg.AllowTestEntitlements); err != nil {
 			return cfg, err
 		}
 		if c.Key, err = openSetting(key, mode+":key"); err != nil {
@@ -206,13 +207,39 @@ func (a *app) paymentSettingsPage(w http.ResponseWriter, r *http.Request) {
 		c := cfg.Credentials[mode]
 		views = append(views, stripeSettingsView{mode, maskSetting(c.Key), maskSetting(c.Webhook), c.Publishable, a.base + "/stripe/webhook"})
 	}
-	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "StripeSettings": views, "Saved": r.URL.Query().Get("saved") == "1"})
+	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "Saved": r.URL.Query().Get("saved") == "1"})
 }
 func validStripeConfig(mode string, c stripeConfig) bool {
 	return (mode == "test" || mode == "live") && strings.HasPrefix(c.Key, "sk_"+mode+"_") && len(c.Key) >= 20 && len(c.Key) <= 512 && strings.HasPrefix(c.Webhook, "whsec_") && len(c.Webhook) >= 12 && len(c.Webhook) <= 512 && (c.Publishable == "" || strings.HasPrefix(c.Publishable, "pk_"+mode+"_") && len(c.Publishable) <= 512) && !strings.ContainsAny(c.Key+c.Webhook+c.Publishable, "\r\n\t ")
 }
 func (a *app) savePaymentSettings(w http.ResponseWriter, r *http.Request) {
 	if !boundedForm(w, r) {
+		return
+	}
+	if r.PostForm.Get("action") == "test_entitlements" {
+		value := r.PostForm.Get("allow_test_entitlements")
+		if value != "0" && value != "1" {
+			http.Error(w, "请选择是否允许沙盒测试权益。", 400)
+			return
+		}
+		tx, err := a.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			http.Error(w, "保存失败。", 503)
+			return
+		}
+		defer tx.Rollback()
+		_, err = tx.ExecContext(r.Context(), "UPDATE payment_settings SET allow_test_entitlements=$1 WHERE id=true", value == "1")
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), "INSERT INTO audit(action,detail) VALUES('update sandbox entitlement policy',$1)", "allow_test_entitlements="+value)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			http.Error(w, "保存失败。", 503)
+			return
+		}
+		http.Redirect(w, r, a.prefix+"/admin/?view=payments&saved=1", 303)
 		return
 	}
 	cfg, err := a.loadPaymentConfig(r.Context())

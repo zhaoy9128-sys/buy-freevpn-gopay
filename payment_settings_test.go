@@ -52,3 +52,20 @@ func TestSettingsRenderDoesNotExposeSecrets(t *testing.T) {
 		t.Fatal("unsafe or missing settings form")
 	}
 }
+
+func TestSandboxEntitlementSettingsRender(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var out bytes.Buffer
+		data := map[string]any{"View": "payments", "PaymentMode": "live", "AllowTestEntitlements": enabled}
+		if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
+			t.Fatal(err)
+		}
+		expected := `value="0" selected`
+		if enabled {
+			expected = `value="1" selected`
+		}
+		if !strings.Contains(out.String(), expected) || !strings.Contains(out.String(), `name="action" value="test_entitlements"`) {
+			t.Fatal("missing sandbox policy form or selected state")
+		}
+	}
+}

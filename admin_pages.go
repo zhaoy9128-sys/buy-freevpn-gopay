@@ -146,7 +146,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		"payment_logs": {
 			"FROM orders o LEFT JOIN deliveries m ON m.order_id=o.id AND m.destination='middleware' LEFT JOIN deliveries w ON w.order_id=o.id AND w.destination='website' WHERE ($1='' OR o.id::text=$1 OR position(lower($1) in lower(o.email))>0 OR position(lower($1) in lower(o.user_id))>0 OR position(lower($1) in lower(o.device_id))>0 OR position(lower($1) in lower(o.product_slug))>0 OR position(lower($1) in lower(o.origin))>0 OR position(lower($1) in lower(coalesce(o.stripe_payment,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_invoice,'')))>0 OR position(lower($1) in lower(coalesce(o.stripe_session,'')))>0)",
-			"SELECT o.id,o.product_slug,o.product_name,o.amount,o.currency,o.status,o.payment_method,o.source,o.email,o.user_id,o.device_id,o.origin,o.created_at,o.paid_at,o.renewal,o.test_mode,o.legacy,coalesce(nullif(o.stripe_payment,''),nullif(o.stripe_invoice,''),nullif(o.stripe_session,''),''),coalesce(m.status,''),coalesce(m.attempts,0),coalesce(m.last_result,''),coalesce(w.status,''),coalesce(w.attempts,0),coalesce(w.last_result,''),coalesce(o.subscription_id,0),(o.period<>'' OR o.renewal OR coalesce(o.subscription_id,0)>0)",
+			"SELECT o.id,o.product_slug,o.product_name,o.amount,o.currency,o.status,o.payment_method,o.source,o.email,o.user_id,o.device_id,o.origin,o.created_at,o.paid_at,o.renewal,o.test_mode,o.legacy,coalesce(nullif(o.stripe_payment,''),nullif(o.stripe_invoice,''),nullif(o.stripe_session,''),''),coalesce(m.status,''),coalesce(m.attempts,0),coalesce(m.last_result,''),coalesce(w.status,''),coalesce(w.attempts,0),coalesce(w.last_result,''),coalesce(o.subscription_id,0),(o.period<>'' OR o.renewal OR coalesce(o.subscription_id,0)>0),o.allow_test_entitlements",
 		},
 	}
 	spec := queries[view]
@@ -221,7 +221,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			deliveries = append(deliveries, d)
 		case "payment_logs":
 			var p paymentLogRow
-			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult, &p.SubscriptionID, &p.SubscriptionPurchase)
+			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult, &p.SubscriptionID, &p.SubscriptionPurchase, &p.AllowTestEntitlements)
 			p.StripeLabel, p.StripeTone = paymentStripeState(p.Status, p.StripeRef, p.Legacy)
 			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, false, p.Legacy, p.MiddlewareStatus, true, "中台推送成功")
 			p.WebsiteApplicable = p.Source == "web" && p.Origin != ""

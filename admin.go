@@ -41,7 +41,7 @@ type paymentLogRow struct {
 	WebsiteLabel, WebsiteTone                    string
 	MiddlewareAttempts, WebsiteAttempts          int
 	Renewal, TestMode, Legacy, WebsiteApplicable bool
-	SubscriptionPurchase                         bool
+	SubscriptionPurchase, AllowTestEntitlements  bool
 }
 
 func adminStatusLabel(status string) string {

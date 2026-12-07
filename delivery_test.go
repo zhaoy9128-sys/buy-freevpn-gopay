@@ -53,3 +53,46 @@ func TestSandboxMiddlewarePushUsesV3AuthAndTestFlag(t *testing.T) {
 		t.Fatalf("got result %q", result)
 	}
 }
+
+func TestPaidTestEntitlementPolicy(t *testing.T) {
+	t.Setenv("GOPAY_V3_APP_ID", "test-app")
+	t.Setenv("GOPAY_V3_TOKEN", "test-token")
+	for _, tc := range []struct {
+		name                                 string
+		test, enabled, legacy, renewal, want bool
+	}{
+		{name: "disabled sandbox", test: true},
+		{name: "enabled sandbox", test: true, enabled: true, want: true},
+		{name: "sandbox renewal", test: true, enabled: true, renewal: true, want: true},
+		{name: "live cannot request test rights", enabled: true},
+		{name: "legacy cannot request test rights", test: true, enabled: true, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var p struct {
+					Order struct {
+						Test    bool  `json:"test_mode"`
+						Allow   *bool `json:"allow_test_entitlements"`
+						Renewal bool  `json:"is_renewal"`
+					} `json:"order"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+					t.Error(err)
+					return
+				}
+				if p.Order.Allow == nil || *p.Order.Allow != tc.want || p.Order.Test != tc.test || p.Order.Renewal != tc.renewal {
+					t.Errorf("incorrect test policy: %+v", p.Order)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":{"processed":true}}`))
+			}))
+			defer server.Close()
+			t.Setenv("GOPAY_V3_ORIGIN", server.URL)
+			a := app{base: "https://buy.freevpn.fyi", hc: server.Client()}
+			o := order{ID: 42, Amount: 699, Currency: "usd", Source: "web", TestMode: tc.test, AllowTestEntitlements: tc.enabled, Legacy: tc.legacy, Renewal: tc.renewal, Period: "month"}
+			if _, err := a.sendPaid(context.Background(), o, "middleware"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

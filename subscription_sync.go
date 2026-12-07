@@ -157,7 +157,8 @@ type subscriptionSyncPayload struct {
 		Email    string `json:"email"`
 		DeviceID string `json:"device_id"`
 	} `json:"user"`
-	TestMode bool `json:"test_mode"`
+	TestMode              bool `json:"test_mode"`
+	AllowTestEntitlements bool `json:"allow_test_entitlements"`
 }
 
 func enqueueSubscriptionSync(ctx context.Context, tx *sql.Tx, subscriptionID int64) error {
@@ -475,14 +476,16 @@ func (a *app) sendSubscriptionStatus(ctx context.Context, id, version int64) (st
 	var buyer order
 	var next sql.NullTime
 	err := a.db.QueryRowContext(ctx, `
-		SELECT s.status,s.cancel_at_period_end,s.next_payment,o.user_id,o.source,o.email,o.device_id,o.test_mode
+		SELECT s.status,s.cancel_at_period_end,s.next_payment,o.user_id,o.source,o.email,o.device_id,o.test_mode,o.allow_test_entitlements
 		FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
 		WHERE s.id=$1 AND NOT s.legacy`, id).Scan(
 		&p.Subscription.Status, &p.Subscription.CancelAtPeriodEnd, &next,
-		&p.User.UserID, &buyer.Source, &buyer.Email, &buyer.Device, &p.TestMode)
+		&p.User.UserID, &buyer.Source, &buyer.Email, &buyer.Device, &p.TestMode, &buyer.AllowTestEntitlements)
 	if err != nil {
 		return "", err
 	}
+	buyer.TestMode = p.TestMode
+	p.AllowTestEntitlements = buyer.allowsTestEntitlements()
 	p.User.Email, p.User.DeviceID = buyer.MiddlewareBillingEmail(), buyer.Device
 	p.Event = "woocommerce_subscription_updated"
 	p.RequestID = fmt.Sprintf("%s/subscription/%d/%d", a.base, id, version)

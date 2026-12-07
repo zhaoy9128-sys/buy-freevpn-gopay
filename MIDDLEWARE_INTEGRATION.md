@@ -2,6 +2,28 @@
 
 本文说明支付站 `https://buy.freevpn.fyi` 与中台之间的商品、付款、续费和用户注册接口。商品映射统一使用商品 `slug`，不使用支付站内部数字商品 ID。
 
+## 沙盒测试权益开关（2026-12-07 新增）
+
+支付后台 → 支付设置 → 沙盒测试权益，默认关闭。该开关仅对保存后新创建的沙盒订单生效；订单创建时保存设置，后续重试、续费及订阅状态通知沿用首期设置。旧订单不自动补推。关闭全局开关不会撤销已创建测试订阅的权益；请另外取消该订阅。
+
+- 已付款通知新增 `order.allow_test_entitlements`（布尔值）。
+- 订阅状态通知新增根级 `allow_test_entitlements`（布尔值）。
+- 开启时，沙盒仍保持 `test_mode: true`，并额外带 `allow_test_entitlements: true`。
+- 关闭时，`allow_test_entitlements: false`，只记录沙盒订单，不开通权益。
+- 正式订单始终传 `allow_test_entitlements: false`，中台按原正式流程处理。
+- 中台必须配合识别：只有测试订单且显式允许测试权益时，才按约定对专门测试账号执行开通、续期、取消自动续费的测试流程；缺少该字段按 false 处理。不得改变其他正式用户的权益。
+- 沙盒 App 自动注册、外部官网回调及沙盒退款隔离仍保持原规则。测试用户需预先存在；本开关不解决陌生 Web 邮箱注册。
+- 推送成功仅代表中台确认接收，不能据此声称测试套餐已开通，需核对中台用户和权益。
+
+付款通知字段示例：
+```json
+{"order":{"test_mode":true,"allow_test_entitlements":true}}
+```
+订阅状态字段示例：
+```json
+{"test_mode":true,"allow_test_entitlements":true}
+```
+
 ## 1. 接口清单
 
 | 方向 | 接口 | 用途 | 当前状态 |
@@ -194,7 +216,7 @@ Stripe webhook 确认付款后，支付站异步调用该接口。单次付款�
 
 订阅续费每期使用新的 `order_id`，`subscription_id` 保持不变。请按 `site.url + order.order_id` 幂等去重，不要只按 `subscription_id` 去重。失败重试会再次发送同一订单号。
 
-沙盒订单也发到此接口，`order.test_mode` 为 `true`。中台应记录沙盒通知，但不得给正式用户发放权益。正式订单为 `false`。
+沙盒订单也发到此接口，`order.test_mode` 为 `true`。默认仅记录沙盒通知；只有 `order.allow_test_entitlements=true` 时，才允许按上述开关约定给专门测试账号开通测试权益。正式订单的 `test_mode` 为 `false`。
 
 ### 中台成功响应
 

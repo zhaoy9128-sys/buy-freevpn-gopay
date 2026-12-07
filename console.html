@@ -93,6 +93,12 @@
  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
  <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
  <p class="settings-help">切换后新订单使用所选环境，已有订单的回调和续费按原环境处理。沙盒订单带测试标记同步到中台，官网回传保持隔离；/go-pay/ 链接使用沙盒。</p>
+ <form class="settings-card field-grid" method="post" action="{{.Prefix}}/admin/payments">
+  <h2>沙盒测试权益</h2><input type="hidden" name="action" value="test_entitlements">
+  <label>允许中台为沙盒付款开通测试权益<select name="allow_test_entitlements"><option value="0" {{if not .AllowTestEntitlements}}selected{{end}}>关闭 · 只记录沙盒订单</option><option value="1" {{if .AllowTestEntitlements}}selected{{end}}>开启 · 请求开通测试权益</option></select></label>
+  <p class="settings-help">默认关闭。仅影响保存后新创建的沙盒订单；续费和取消通知沿用首期订单设置，历史订单不会自动重推。开启后仍保留 test_mode=true，并发送 allow_test_entitlements=true。中台需支持该字段；请使用专门的测试账号。正式付款、官网回传和沙盒退款隔离保持原有规则。</p>
+  <button class="button" type="submit">保存测试权益设置</button>
+ </form>
  {{range .StripeSettings}}
  <form class="settings-card field-grid" method="post" action="{{$.Prefix}}/admin/payments" autocomplete="off">
   <h2>{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2><input type="hidden" name="mode" value="{{.Mode}}"><input type="hidden" name="action" value="save">
@@ -121,7 +127,7 @@
         <div class="table-scroll" tabindex="0" aria-label="订单列表">
           <table><thead><tr><th>订单</th><th>商品</th><th>客户</th><th>金额</th><th>支付方式</th><th>下单时间</th><th>付款时间</th><th>状态</th></tr></thead>
           <tbody>{{range .Orders}}<tr>
-            <td><strong>#{{.ID}}</strong><small>{{if .Legacy}}历史订单{{else if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
+            <td><strong>#{{.ID}}</strong><small>{{if .Legacy}}历史订单{{else if .TestMode}}沙盒{{if .AllowTestEntitlements}} · 请求测试权益{{end}}{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small></td>
             <td>{{.Name}}</td><td>{{if eq $.View "refunds"}}{{if .MiddlewareBillingEmail}}{{.MiddlewareBillingEmail}}{{else}}—{{end}}{{if .Device}}<small>设备 ID {{.Device}}</small>{{end}}{{else if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
             <td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{methodLabel .Method}}</td>
             <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td>
@@ -266,7 +272,7 @@
         <div class="table-scroll" tabindex="0" aria-label="逐笔支付日志">
           <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>Stripe 付款确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
           <tbody>{{range .PaymentLogs}}<tr>
-            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
+            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{if .AllowTestEntitlements}} · 请求测试权益{{end}}{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
             <td><strong>{{.Name}}</strong><small><code class="product-slug">{{.Slug}}</code></small></td>
             <td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "app"}}App{{else if eq .Source "web"}}网站{{else}}{{.Source}}{{end}}</small>{{if .UserID}}<small>用户 ID {{.UserID}}</small>{{end}}</td>
             <td class="nowrap"><strong>{{upper .Currency}} {{money .Amount}}</strong></td>

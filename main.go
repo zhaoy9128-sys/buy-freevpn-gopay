@@ -91,14 +91,14 @@ type order struct {
 	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
 	Interval                                                                            int
 	Renewal                                                                             bool
-	Legacy, TestMode                                                                    bool
+	Legacy, TestMode, AllowTestEntitlements                                             bool
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements)
 	return
 }
 

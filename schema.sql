@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS stripe_credentials (
     webhook_secret bytea NOT NULL,
     publishable_key text NOT NULL DEFAULT ''
 );
+ALTER TABLE payment_settings ADD COLUMN IF NOT EXISTS allow_test_entitlements boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS product_images (
     key text PRIMARY KEY,
     mime text NOT NULL CHECK (mime IN ('image/png','image/jpeg')),
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS device_accounts (
 CREATE INDEX IF NOT EXISTS device_accounts_next
     ON device_accounts(next_at) WHERE status IN ('queued','sending');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS test_mode boolean NOT NULL DEFAULT true;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS allow_test_entitlements boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS order_refunds (
     stripe_refund text PRIMARY KEY,
     order_id bigint NOT NULL REFERENCES orders(id),

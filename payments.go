@@ -160,7 +160,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox(), o.RecurringAmount, o.FirstDiscount)
+	_, err = a.db.ExecContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent,allow_test_entitlements) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,($17 AND s.allow_test_entitlements) FROM payment_settings s WHERE s.id=true ON CONFLICT(checkout_key) DO NOTHING", o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, a.isSandbox(), o.RecurringAmount, o.FirstDiscount)
 	if err != nil {
 		http.Error(w, "Unable to create order", 503)
 		return
@@ -500,7 +500,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_payment=$2,stripe_invoice=$3,status='completed',payment_method='stripe',paid_at=now(),subscription_id=$4 WHERE id=$1", id, inv.PaymentIntent, inv.ID, o.SubscriptionID)
 	} else {
-		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,external_checkout_id,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, inv.AmountPaid, o.Currency, o.Period, o.Interval).Scan(&o.ID)
+		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode,allow_test_entitlements) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,external_checkout_id,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode,(test_mode AND allow_test_entitlements) FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, inv.AmountPaid, o.Currency, o.Period, o.Interval).Scan(&o.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit()
 		}

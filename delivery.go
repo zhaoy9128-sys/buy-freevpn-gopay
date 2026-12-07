@@ -87,6 +87,12 @@ func (a *app) deliverNext() bool {
 	return true
 }
 
+// The per-order policy stays fixed across retries, renewals and cancellation.
+// Test payments remain labelled as tests even when test access is requested.
+func (o order) allowsTestEntitlements() bool {
+	return o.TestMode && !o.Legacy && o.AllowTestEntitlements
+}
+
 func (o order) MiddlewareBillingEmail() string {
 	if o.Source == "app" {
 		return o.Device + "@apple.com"
@@ -143,6 +149,7 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 		target = base + "/api/v3/application/woocommerce/order/paid"
 		headers.Set("X-App-Id", id)
 		headers.Set("X-App-Token", secret)
+		ord["allow_test_entitlements"] = o.allowsTestEntitlements()
 		ord["product_mapping"], ord["checkout_source"], ord["billing_email"] = "product_slug", o.Source, o.MiddlewareBillingEmail()
 		ord["payment_method"], ord["payment_method_title"], ord["customer_id"] = o.Method, "Stripe", 0
 		items["product_key"], items["product_id"], items["variation_id"], items["name"], items["sku"] = o.Slug, o.ProductID, 0, o.Name, ""
