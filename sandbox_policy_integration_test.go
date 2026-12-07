@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,6 +156,48 @@ func TestSandboxPolicyDatabaseLifecycle(t *testing.T) {
 	live := createOrder("0")
 	if live.TestMode || live.AllowTestEntitlements {
 		t.Fatal("live order inherited test policy")
+	}
+	// Historical App purchases opened with source=web contain only the device email.
+	if _, err = db.Exec("UPDATE orders SET email='device-policy-test@apple.com' WHERE id=$1", enabled.ID); err != nil {
+		t.Fatal(err)
+	}
+	var cancelRequest subscriptionCancelRequest
+	cancelRequest.RequestID = "policy-device-cancel"
+	cancelRequest.User.DeviceID = "device-policy-test"
+	resolved, err := a.resolveCancellationSubscription(ctx, cancelRequest, true)
+	if err != nil || resolved != renewal.SubscriptionID {
+		t.Fatalf("device-email subscription lookup: %d %v", resolved, err)
+	}
+	var owns bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM subscriptions s WHERE s.id=$1"+subscriptionBuyerMatch+")", resolved, "", "", "device-policy-test").Scan(&owns); err != nil || !owns {
+		t.Fatal("explicit subscription ownership must use the same device-email match", err)
+	}
+	// A different device, conflicting stored device, and other environment must not match.
+	for _, device := range []string{"unrelated-device", "device-policy-test"} {
+		cancelRequest.RequestID = token()
+		cancelRequest.User.DeviceID = device
+		_, err = a.resolveCancellationSubscription(ctx, cancelRequest, device != "device-policy-test")
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("unexpected cross-buyer or cross-mode match: %v", err)
+		}
+	}
+	if _, err = db.Exec("UPDATE orders SET device_id='another-stored-device' WHERE id=$1", enabled.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancelRequest.RequestID = token()
+	cancelRequest.User.DeviceID = "device-policy-test"
+	if _, err = a.resolveCancellationSubscription(ctx, cancelRequest, true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("email fallback overrode an explicit conflicting device", err)
+	}
+	if _, err = db.Exec("UPDATE orders SET device_id='' WHERE id=$1;", enabled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO subscriptions(initial_order_id,stripe_id,status) VALUES($1,'sub_policy_duplicate','active')", enabled.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancelRequest.RequestID = token()
+	if _, err = a.resolveCancellationSubscription(ctx, cancelRequest, true); !errors.Is(err, errAmbiguousSubscription) {
+		t.Fatal("multiple subscriptions must not silently select or cancel one", err)
 	}
 	// Check the changed admin order scans and templates against real PostgreSQL.
 	for _, view := range []string{"orders", "payment_logs", "payments"} {

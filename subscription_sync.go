@@ -96,7 +96,8 @@ const subscriptionBuyerMatch = `
 	AND ($2='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND o.user_id=$2))
 	AND ($3='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id)
 		AND (lower(o.email)=$3 OR (o.source='app' AND o.device_id<>'' AND lower(o.device_id || '@apple.com')=$3))))
-	AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id) AND lower(o.device_id)=$4))`
+	AND ($4='' OR EXISTS(SELECT 1 FROM orders o WHERE (o.subscription_id=s.id OR o.id=s.initial_order_id)
+		AND (lower(o.device_id)=$4 OR (o.device_id='' AND lower(o.email)=$4 || '@apple.com'))))`
 
 func (a *app) resolveCancellationSubscription(ctx context.Context, req subscriptionCancelRequest, testMode bool) (int64, error) {
 	var id int64
