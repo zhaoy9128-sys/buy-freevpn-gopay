@@ -1,0 +1,64 @@
+{{define "admin-overview"}}
+{{$o := .Overview}}
+<div class="section-heading overview-heading">
+  <div><span class="eyebrow-label">支付与订阅</span><h1>经营概览</h1><p>收款、订阅与订单表现，一目了然。</p></div>
+  <a class="button" href="{{.Prefix}}/admin/?view=payment_logs">{{template "nav-icon" "payment_logs"}}查看支付日志</a>
+</div>
+<form class="overview-filters" action="{{.Prefix}}/admin/" method="get">
+  <input type="hidden" name="view" value="overview">
+  <div class="filter-fields">
+    <label>数据环境<select name="mode" aria-label="统计环境"><option value="live" {{if eq $o.Filters.Mode "live"}}selected{{end}}>正式收款</option><option value="test" {{if eq $o.Filters.Mode "test"}}selected{{end}}>沙盒测试</option></select></label>
+    <label>时间范围<select name="days" aria-label="统计时间"><option value="7" {{if eq $o.Filters.Days 7}}selected{{end}}>最近 7 天</option><option value="30" {{if eq $o.Filters.Days 30}}selected{{end}}>最近 30 天</option><option value="90" {{if eq $o.Filters.Days 90}}selected{{end}}>最近 90 天</option></select></label>
+    <label>统计币种<select name="currency" aria-label="统计币种">{{range $o.Currencies}}<option value="{{.}}" {{if eq . $o.Filters.Currency}}selected{{end}}>{{upper .}}</option>{{end}}</select></label>
+    <button class="button primary" type="submit">更新概览</button>
+  </div>
+  <span class="data-scope"><span class="status-dot {{if eq $o.Filters.Mode "test"}}test{{end}}"></span>{{if eq $o.Filters.Mode "test"}}沙盒模拟数据{{else}}正式交易数据{{end}}<small>北京时间 · 截至当前</small></span>
+</form>
+<div class="metrics revenue-metrics">
+  <article class="metric metric-highlight"><div class="metric-label">收款总额<span class="metric-icon">{{template "nav-icon" "payments"}}</span></div><strong><small>{{upper $o.Filters.Currency}}</small>{{adminMoney $o.Gross}}</strong><span class="metric-caption">{{$o.Change}}</span></article>
+  <article class="metric"><div class="metric-label">扣除退款后<span class="metric-icon blue">{{template "nav-icon" "overview"}}</span></div><strong><small>{{upper $o.Filters.Currency}}</small>{{adminMoney $o.Net}}</strong><span class="metric-caption">已减成功退款 {{adminMoney $o.Refunds}} · 未扣手续费</span></article>
+  <article class="metric"><div class="metric-label">已付款订单<span class="metric-icon violet">{{template "nav-icon" "orders"}}</span></div><strong>{{$o.Paid}}<small>笔</small></strong><span class="metric-caption">平均每单 {{upper $o.Filters.Currency}} {{adminMoney $o.Average}}</span></article>
+  <article class="metric"><div class="metric-label">生效订阅<span class="metric-icon amber">{{template "nav-icon" "subscriptions"}}</span></div><strong>{{$o.Active}}<small>份</small></strong><span class="metric-caption">其中 {{$o.CancelAtEnd}} 份已关闭自动续费</span></article>
+</div>
+<div class="analytics-grid" data-overview="{{$o.ChartJSON}}">
+  <article class="analytics-card trend-card">
+    <div class="card-heading"><div><h2>收入趋势</h2><p>按日汇总已付款金额与付款笔数</p></div><span class="unit-label">{{upper $o.Filters.Currency}}</span></div>
+    <div class="chart-legend"><span><i class="legend-dot teal"></i>收款金额</span><span><i class="legend-dot blue"></i>已付款笔数</span></div>
+    <div class="chart-canvas-wrap"><canvas data-chart="revenue" role="img" aria-label="每日收款金额和已付款订单数趋势"></canvas><div class="chart-tooltip" data-tooltip hidden></div></div>
+    {{if not $o.Paid}}<p class="chart-empty-note">所选范围暂无已付款订单，完成付款后会自动统计。</p>{{end}}
+    <details class="chart-data"><summary>查看每日数据</summary><div class="table-scroll"><table><thead><tr><th>日期</th><th>收款（{{upper $o.Filters.Currency}}）</th><th>退款（{{upper $o.Filters.Currency}}）</th><th>已付款笔数</th></tr></thead><tbody>{{range $o.Daily}}<tr><td>{{.Date}}</td><td>{{adminMoney .Gross}}</td><td>{{adminMoney .Refunds}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div></details>
+  </article>
+  <article class="analytics-card mix-card">
+    <div class="card-heading"><div><h2>付款构成</h2><p>单购、订阅首期与续费</p></div></div>
+    <div class="donut-wrap"><canvas data-chart="mix" role="img" aria-label="单次付款、订阅首期和续费的订单构成"></canvas><div class="donut-center"><strong>{{$o.Paid}}</strong><span>已付款订单</span></div></div>
+    <div class="mix-legend">{{range $i, $v := $o.Mix}}<div><span><i class="legend-dot tone-{{$i}}"></i>{{$v.Label}}</span><strong>{{$v.Count}} <small>笔</small></strong></div>{{else}}<div><span>付款后展示订单构成</span><strong>0 笔</strong></div>{{end}}</div>
+  </article>
+  <article class="analytics-card">
+    <div class="card-heading"><div><h2>商品收入排行</h2><p>按已付款金额排名的前 5 个商品</p></div><a href="{{.Prefix}}/admin/?view=products">商品管理 ↗</a></div>
+    <div class="product-ranking">{{range $i, $p := $o.Top}}<div class="rank-item"><div class="rank-label"><div><strong>{{$p.Name}}</strong><small>{{$p.Count}} 笔付款</small></div><span>{{upper $o.Filters.Currency}} {{adminMoney $p.Amount}}</span></div><div class="progress-track"><span data-bar-value="{{$p.Amount}}" data-bar-group="products"></span></div></div>{{else}}<div class="analytics-empty">{{template "nav-icon" "products"}}<strong>等待第一笔付款</strong><span>收入排行将随已付款订单更新</span></div>{{end}}</div>
+  </article>
+  <article class="analytics-card operations-card">
+    <div class="card-heading"><div><h2>中台推送</h2><p>所选期间已付款订单的最新回执</p></div><a href="{{.Prefix}}/admin/?view=payment_logs">查看回执 ↗</a></div>
+    <div class="delivery-summary"><span class="delivery-icon">{{template "nav-icon" "deliveries"}}</span><div><strong>{{$o.PushSuccess}}</strong><span>中台推送成功</span></div><span class="pill {{if $o.PushFailed}}red{{else}}green{{end}}">{{if $o.PushFailed}}{{$o.PushFailed}} 笔待处理{{else}}{{$o.PushPending}} 笔等待发送{{end}}</span></div>
+    <div class="delivery-bars">
+      <div><span>已确认</span><div class="progress-track"><span data-bar-value="{{$o.PushSuccess}}" data-bar-total="{{$o.Paid}}"></span></div><strong>{{$o.PushSuccess}}</strong></div>
+      <div><span>等待 / 发送中</span><div class="progress-track"><span class="blue" data-bar-value="{{$o.PushPending}}" data-bar-total="{{$o.Paid}}"></span></div><strong>{{$o.PushPending}}</strong></div>
+      <div><span>失败</span><div class="progress-track"><span class="red" data-bar-value="{{$o.PushFailed}}" data-bar-total="{{$o.Paid}}"></span></div><strong>{{$o.PushFailed}}</strong></div>
+      <div><span>未排队 / 隔离</span><div class="progress-track"><span class="gray" data-bar-value="{{$o.PushMissing}}" data-bar-total="{{$o.Paid}}"></span></div><strong>{{$o.PushMissing}}</strong></div>
+    </div>
+  </article>
+  <article class="analytics-card channels-card">
+    <div class="card-heading"><div><h2>购买来源</h2><p>网站与 App 的收款贡献</p></div></div>
+    <div class="source-cards">{{range $o.Sources}}<div class="source-card"><span>{{.Label}}</span><strong>{{upper $o.Filters.Currency}} {{adminMoney .Amount}}</strong><small>{{.Count}} 笔已付款订单</small></div>{{else}}<div class="source-card"><span>网站 / App</span><strong>0.00</strong><small>等待付款数据</small></div>{{end}}</div>
+  </article>
+  <article class="analytics-card order-state-card">
+    <div class="card-heading"><div><h2>订单表现</h2><p>按所选期间的下单时间统计</p></div><strong class="conversion-value">{{$o.Conversion}}<small>订单付款率</small></strong></div>
+    <div class="state-bars">{{range $o.States}}<div><span>{{.Label}}</span><div class="progress-track"><span data-bar-value="{{.Count}}" data-bar-total="{{$o.Created}}"></span></div><strong>{{.Count}}</strong></div>{{else}}<p class="empty">所选期间暂无新订单</p>{{end}}</div>
+  </article>
+  <article class="analytics-card recent-card">
+    <div class="card-heading"><div><h2>最近订单</h2><p>{{if eq $o.Filters.Mode "test"}}沙盒{{else}}正式{{end}}环境 · {{upper $o.Filters.Currency}}</p></div><a href="{{.Prefix}}/admin/?view=orders">全部订单 ↗</a></div>
+    <div class="table-scroll"><table><thead><tr><th>订单</th><th>商品</th><th>来源</th><th>金额</th><th>状态</th><th>下单时间</th></tr></thead><tbody>{{range $o.Recent}}<tr><td><a href="{{$.Prefix}}/admin/?view=orders&amp;q={{.ID}}">#{{.ID}}</a>{{if .Renewal}}<small>订阅续费</small>{{end}}</td><td>{{.Name}}</td><td>{{if eq .Source "app"}}App{{else}}网站{{end}}</td><td class="nowrap">{{upper $o.Filters.Currency}} {{adminMoney .Amount}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td><td class="nowrap">{{.Time}}</td></tr>{{else}}<tr><td class="empty" colspan="6">所选范围暂无订单，可切换环境或时间查看。</td></tr>{{end}}</tbody></table></div>
+  </article>
+</div>
+<p class="analytics-footnote">统计口径 · 收款按付款确认时间，退款按成功退款的状态确认时间，均使用北京时间；收入未扣 Stripe 手续费。历史导入订单未计入。生效订阅为所选环境、币种的当前数量，在售商品共 {{$o.Products}} 个。</p>
+{{end}}

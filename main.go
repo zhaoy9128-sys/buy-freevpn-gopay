@@ -44,6 +44,9 @@ var shadowGoArtwork string
 //go:embed console.html
 var consoleHTML string
 
+//go:embed admin_overview.html
+var overviewHTML string
+
 //go:embed console.css
 var consoleCSS string
 
@@ -152,7 +155,9 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
@@ -195,6 +200,7 @@ func main() {
 func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
 		"adminTime":             adminTime,
+		"adminMoney":            adminMoney,
 		"checkoutBrand":         checkoutBrand,
 		"isShadowGo":            isShadowGo,
 		"billingCycle":          billingCycle,
@@ -212,7 +218,7 @@ func newTemplates() *template.Template {
 		"refundStatus":          refundStatusLabel,
 		"orderSupport":          orderSupport,
 	}).Parse(ui))
-	return template.Must(pages.Parse(consoleHTML))
+	return template.Must(template.Must(pages.Parse(consoleHTML)).Parse(overviewHTML))
 }
 
 func secureHeaders(next http.Handler) http.Handler {

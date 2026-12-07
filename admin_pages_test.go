@@ -16,7 +16,7 @@ func TestAdminViewsRenderOneSection(t *testing.T) {
 		t.Run(view, func(t *testing.T) {
 			data := map[string]any{
 				"View": view, "Prefix": "", "AdminUser": "manager@example.com",
-				"Metrics": adminMetrics{}, "Pager": pagination{Page: 1, Pages: 1, Size: 10},
+				"Pager":    pagination{Page: 1, Pages: 1, Size: 10},
 				"PageSize": 10, "Return": "/admin/?view=" + view,
 			}
 			var out bytes.Buffer
@@ -88,6 +88,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 		"ShadowGoVPN-VIP-Month", "ShadowGoVPN-VIP-Week", "NexrayVPN-SVIP-Year",
 		"共 18 条", "第 1 / 2 页", "rel=\"next\"", "<svg viewBox=\"0 0 24 24\"",
 		"中台同步", "同步失败", "catalog notification HTTP 503", "重试同步",
+		"商品链接", "product=shadowgovpn-vip-month&amp;source=web", "product=nexrayvpn-svip-year&amp;source=web",
 	} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product list omitted %q", value)

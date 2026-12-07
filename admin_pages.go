@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type pagination struct {
@@ -111,20 +112,12 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"View": view, "Query": query, "Base": a.base, "PageSize": size}
 	if view == "overview" {
-		var metrics adminMetrics
-		err := a.db.QueryRowContext(ctx, `
-			SELECT (SELECT count(*) FROM products WHERE active),
-			       (SELECT count(*) FROM orders WHERE status='completed' AND NOT test_mode AND NOT legacy),
-			       (SELECT count(*) FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
-			        WHERE s.status IN ('active','trialing') AND NOT o.test_mode AND NOT o.legacy),
-			       (SELECT count(*) FROM deliveries d JOIN orders o ON o.id=d.order_id
-			        WHERE d.status='failed' AND NOT o.test_mode AND NOT o.legacy)`).
-			Scan(&metrics.Products, &metrics.Paid, &metrics.Recurring, &metrics.FollowUp)
+		overview, err := a.loadOverview(ctx, overviewFilter(r.URL.Query(), a.prefix != "", time.Now()))
 		if err != nil {
 			http.Error(w, "概览暂时不可用。", 503)
 			return
 		}
-		data["Metrics"] = metrics
+		data["Overview"] = overview
 		a.page(w, "admin", data)
 		return
 	}

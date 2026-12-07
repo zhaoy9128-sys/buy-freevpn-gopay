@@ -8,3 +8,180 @@ if (passwordToggle) {
     passwordToggle.textContent = show ? '隐藏密码' : '显示密码';
   });
 }
+
+const overview = document.querySelector('[data-overview]');
+if (overview) {
+  const data = JSON.parse(overview.dataset.overview);
+  const points = data.Daily || [];
+  const mix = data.Mix || [];
+  const revenue = overview.querySelector('[data-chart="revenue"]');
+  const donut = overview.querySelector('[data-chart="mix"]');
+  const tooltip = overview.querySelector('[data-tooltip]');
+  const palette = ['#0f8b72', '#5475e5', '#eaa353'];
+  let chartLayout;
+  let hoverIndex = -1;
+  let resizeFrame;
+
+  function surface(canvas) {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(rect.width * ratio);
+    canvas.height = Math.round(rect.height * ratio);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(ratio, ratio);
+    return { ctx, width: rect.width, height: rect.height };
+  }
+
+  function amount(value) {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: data.Currency,
+      maximumFractionDigits: 2,
+    }).format(value / 100);
+  }
+
+  function drawRevenue() {
+    const { ctx, width, height } = surface(revenue);
+    if (width < 80 || !points.length) return;
+    const left = width < 420 ? 42 : 48;
+    const right = width - 28;
+    const top = 14;
+    const bottom = height - 29;
+    const plotWidth = right - left;
+    const plotHeight = bottom - top;
+    const maxAmount = Math.max(100, ...points.map(point => point.Gross)) * 1.2;
+    const maxCount = Math.max(1, ...points.map(point => point.Count)) * 1.2;
+    const x = index => left + plotWidth * index / Math.max(1, points.length - 1);
+    const y = value => bottom - plotHeight * value / maxAmount;
+    chartLayout = { left, right, top, bottom, plotWidth };
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i <= 4; i++) {
+      const gridY = top + plotHeight * i / 4;
+      ctx.beginPath();
+      ctx.strokeStyle = '#edf1f5';
+      ctx.lineWidth = 1;
+      ctx.moveTo(left, gridY);
+      ctx.lineTo(right, gridY);
+      ctx.stroke();
+      ctx.fillStyle = '#9ba7b5';
+      ctx.textAlign = 'right';
+      ctx.fillText((maxAmount * (1 - i / 4) / 100).toLocaleString('en-US', { maximumFractionDigits: 1 }), left - 10, gridY);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#a8b4cf';
+      ctx.fillText(String(Math.ceil(maxCount * (1 - i / 4))), right + 7, gridY);
+    }
+    const labelEvery = Math.max(1, Math.ceil(points.length / (width < 450 ? 4 : 7)));
+    points.forEach((point, index) => {
+      if (index % labelEvery === 0 || index === points.length - 1) {
+        if (index !== points.length - 1 && points.length - 1 - index < labelEvery / 2) return;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#a0adbb';
+        ctx.fillText(point.Date, x(index), height - 10);
+      }
+    });
+
+    const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+    gradient.addColorStop(0, '#0f8b7224');
+    gradient.addColorStop(1, '#0f8b7201');
+    ctx.beginPath();
+    ctx.moveTo(x(0), bottom);
+    points.forEach((point, index) => ctx.lineTo(x(index), y(point.Gross)));
+    ctx.lineTo(x(points.length - 1), bottom);
+    ctx.closePath();
+    ctx.fillStyle = gradient;
+    ctx.fill();
+
+    const barWidth = Math.max(2, Math.min(8, plotWidth / points.length * .35));
+    ctx.fillStyle = '#5475e53a';
+    points.forEach((point, index) => {
+      const h = plotHeight * point.Count / maxCount;
+      ctx.fillRect(x(index) - barWidth / 2, bottom - h, barWidth, h);
+    });
+    ctx.beginPath();
+    ctx.strokeStyle = '#0f8b72';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(x(index), y(point.Gross));
+      else ctx.lineTo(x(index), y(point.Gross));
+    });
+    ctx.stroke();
+    if (hoverIndex >= 0) {
+      const point = points[hoverIndex];
+      ctx.beginPath();
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = '#c8d6d1';
+      ctx.lineWidth = 1;
+      ctx.moveTo(x(hoverIndex), top);
+      ctx.lineTo(x(hoverIndex), bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x(hoverIndex), y(point.Gross), 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.strokeStyle = '#0f8b72';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  function drawMix() {
+    const { ctx, width, height } = surface(donut);
+    const total = mix.reduce((sum, group) => sum + group.Count, 0);
+    const radius = Math.min(width, height) / 2 - 15;
+    const cx = width / 2;
+    const cy = height / 2;
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.strokeStyle = '#eff3f5';
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    let start = -Math.PI / 2;
+    mix.forEach((group, index) => {
+      if (!total) return;
+      const segment = group.Count / total * Math.PI * 2;
+      const gap = mix.length > 1 ? .045 : 0;
+      ctx.beginPath();
+      ctx.strokeStyle = palette[index % palette.length];
+      ctx.arc(cx, cy, radius, start + gap, start + segment - gap);
+      ctx.stroke();
+      start += segment;
+    });
+  }
+
+  const productBars = Array.from(overview.querySelectorAll('[data-bar-group="products"]'));
+  const productMax = Math.max(1, ...productBars.map(bar => Number(bar.dataset.barValue)));
+  overview.querySelectorAll('[data-bar-value]').forEach(bar => {
+    const max = Number(bar.dataset.barTotal) || productMax;
+    bar.style.width = Math.max(0, Math.min(100, Number(bar.dataset.barValue) / max * 100)) + '%';
+  });
+  revenue.addEventListener('pointermove', event => {
+    if (!chartLayout || !points.length) return;
+    const rect = revenue.getBoundingClientRect();
+    const localX = event.clientX - rect.left;
+    hoverIndex = Math.max(0, Math.min(points.length - 1, Math.round((localX - chartLayout.left) / chartLayout.plotWidth * (points.length - 1))));
+    const point = points[hoverIndex];
+    tooltip.textContent = point.Date + '\n收款 ' + amount(point.Gross) + '\n已付款 ' + point.Count + ' 笔\n退款 ' + amount(point.Refunds);
+    tooltip.hidden = false;
+    tooltip.style.left = Math.min(Math.max(5, localX + 12), rect.width - tooltip.offsetWidth - 4) + 'px';
+    tooltip.style.top = Math.max(0, event.clientY - rect.top - tooltip.offsetHeight - 12) + 'px';
+    drawRevenue();
+  });
+  revenue.addEventListener('pointerleave', () => {
+    hoverIndex = -1;
+    tooltip.hidden = true;
+    drawRevenue();
+  });
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      drawRevenue();
+      drawMix();
+    });
+  });
+  observer.observe(revenue.parentElement);
+  observer.observe(donut.parentElement);
+}

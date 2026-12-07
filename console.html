@@ -5,8 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v8.css">
-  <script defer src="{{.Prefix}}/assets/console-v5.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v9.css">
+  <script defer src="{{.Prefix}}/assets/console-v6.js"></script>
 </head>
 {{end}}
 
@@ -62,7 +62,7 @@
 
 {{define "admin"}}
 {{template "console-head" .}}
-<body>
+<body class="console-screen">
   <div class="app-shell">
     <aside class="sidebar">
       {{template "console-brand"}}
@@ -80,7 +80,7 @@
 
     <main class="workspace">
       <header class="workspace-bar">
-        <span>支付工作台</span>
+        <div class="workspace-location"><span>工作台</span><span aria-hidden="true">/</span><strong>{{if eq .View "overview"}}经营概览{{else if eq .View "products"}}商品与套餐{{else if eq .View "orders"}}订单管理{{else if eq .View "subscriptions"}}订阅管理{{else if eq .View "payment_logs"}}支付日志{{else if eq .View "payments"}}支付设置{{else if eq .View "deliveries"}}同步记录{{else}}售后管理{{end}}</strong></div>
         <div class="account"><span class="avatar" aria-hidden="true">A</span><strong>{{.AdminUser}}</strong>
           <form action="{{.Prefix}}/admin/logout" method="post"><button class="button quiet" type="submit">退出登录</button></form>
         </div>
@@ -92,7 +92,7 @@
  <div class="panel-body">
  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
  <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
- <p class="settings-help">切换只影响新订单。已有订单的支付回调和订阅续费继续按原环境处理。沙盒订单不会推送真实中台和官网；/go-pay/ 测试链接始终使用沙盒。</p>
+ <p class="settings-help">切换后新订单使用所选环境，已有订单的回调和续费按原环境处理。沙盒订单带测试标记同步到中台，官网回传保持隔离；/go-pay/ 链接使用沙盒。</p>
  {{range .StripeSettings}}
  <form class="settings-card field-grid" method="post" action="{{$.Prefix}}/admin/payments" autocomplete="off">
   <h2>{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2><input type="hidden" name="mode" value="{{.Mode}}"><input type="hidden" name="action" value="save">
@@ -108,16 +108,7 @@
 {{end}}
       {{if eq .View "overview"}}
 <section class="overview" id="overview">
-        <div class="section-heading">
-          <div><h1>支付概览</h1><p>查看商品、正式收款和订阅状态。</p></div>
-          {{if not .Ready}}<span class="pill amber">Stripe 待配置</span>{{else if .Sandbox}}<span class="pill violet">Stripe 沙盒</span>{{else}}<span class="pill green">Stripe 正式环境</span>{{end}}
-        </div>
-        <div class="metrics">
-          <a class="metric" href="{{.Prefix}}/admin/?view=products"><span>在售商品</span><strong>{{.Metrics.Products}}</strong></a>
-          <a class="metric" href="{{.Prefix}}/admin/?view=orders"><span>正式已付款订单</span><strong>{{.Metrics.Paid}}</strong></a>
-          <a class="metric" href="{{.Prefix}}/admin/?view=subscriptions"><span>正式生效订阅</span><strong>{{.Metrics.Recurring}}</strong></a>
-          <a class="metric" href="{{.Prefix}}/admin/?view=deliveries"><span>正式同步失败</span><strong>{{.Metrics.FollowUp}}</strong></a>
-        </div>
+        {{if .Overview}}{{template "admin-overview" .}}{{else}}<div class="section-heading"><h1>经营概览</h1></div>{{end}}
       </section>
 {{end}}
 
@@ -224,7 +215,7 @@
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
-          <td><a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></td>
+          <td><div class="row-actions">{{if .Active}}<a class="button" href="{{$.Prefix}}/checkout/?product={{.Slug}}&amp;source=web" target="_blank" rel="noopener noreferrer">商品链接 ↗</a>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
         </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}

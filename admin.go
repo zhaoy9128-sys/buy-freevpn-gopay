@@ -44,10 +44,6 @@ type paymentLogRow struct {
 	SubscriptionPurchase                         bool
 }
 
-type adminMetrics struct {
-	Products, Paid, Recurring, FollowUp int
-}
-
 func adminStatusLabel(status string) string {
 	switch status {
 	case "completed":
