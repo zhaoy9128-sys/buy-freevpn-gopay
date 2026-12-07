@@ -9,6 +9,7 @@
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/product/sync` | 新增或更新商品、套餐、图片和付款链接 | 支付站代码已接入，中台需要实现 |
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/order/paid` | 首次付款和每期订阅续费通知 | 已有，沿用 |
 | 中台 → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 已登录用户请求取消自己的订阅 | 支付站新增 |
+| App → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 用户登录凭证核验后关闭自动续费 | App 直接调用 |
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/subscription/status` | Stripe 确认取消或订阅状态变化后通知 | 中台需要新增 |
 | 支付站 → 中台 | `POST /api/v1/passport/auth/register` | App 设备账号注册 | 已有，正式环境 App 付款后异步调用 |
 | 支付站 → 外部官网 | 每个白名单官网配置的 HTTPS 回调地址 | 网站付款后回传用户和订单 | 独立于中台接口，按官网配置调用 |
@@ -212,7 +213,24 @@ Stripe webhook 确认付款后，支付站异步调用该接口。单次付款�
 
 ## 4. 用户取消订阅
 
-用户在已登录的官网或 App 账户页面点击“取消订阅”后，由官网/App 后端调用支付站。不要制作只靠 URL 参数就能取消的公开链接，也不要让客户端保存或发送 `X-App-Token`。
+用户在已登录的 App 账户页面点击“取消订阅”后，App 可以直接请求支付站，携带当前用户的登录凭证。支付站通过中台现有的 `/api/v3/user/profile` 验证用户身份和请求中的邮箱或设备 ID，然后在 Stripe 设置期末取消。客户端使用用户登录凭证，服务端 `X-App-Token` 留在中台。
+
+### App 直接请求支付站
+
+```http
+POST https://buy.freevpn.fyi/api/v3/application/woocommerce/subscription/cancel
+Authorization: {登录接口返回的 auth_data，与查询用户资料的请求头相同}
+Content-Type: application/json
+```
+
+```json
+{
+  "request_id": "app-cancel-20261207-1001",
+  "user": {"device_id": "device-abc123"}
+}
+```
+
+邮箱账户使用 `"user": {"email": "buyer@example.com"}`。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。多笔订阅匹配返回 409，指定 `subscription_id` 后提交。相同操作的重试沿用原 `request_id`。
 
 ### 中台调用支付站
 
@@ -426,7 +444,7 @@ Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续�
 - 续费订单 `order_id` 每期不同，`subscription_id` 相同，逐期记账。
 - `test_mode: true` 的沙盒订单不会开通正式权益。
 - 商品和订单接口返回 `data.processed` 或 `data.duplicate`，错误使用非 2xx 并返回可排查信息。
-- 取消接口只允许支付站服务端 Token 调用，并验证订阅属于当前登录用户。
+- 取消接口支持服务端 App ID/Token 或 App 用户的 Authorization 登录凭证，并验证订阅属于当前登录用户。
 - 用户取消后 Stripe 设置 `cancel_at_period_end=true`，当前周期结束前权益保持有效。
 - 取消接口重复请求幂等，状态通知按 `request_id` 幂等。
 - 中台账户页收到通知后显示期末取消状态和生效时间。
@@ -434,4 +452,4 @@ Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续�
 
 ## 10. 上线顺序
 
-中台先实现商品同步、订阅取消和订阅状态接收接口，并将已登录账户页的“取消订阅”按钮接到自己的服务端。支付站已实现商品自动同步和期末取消，接口不可用时会显示失败状态并自动重试。双方部署后，新增商品、付款、续费和取消状态即可同步。
+App 将已登录账户页的“取消订阅”按钮接到支付站取消接口，携带用户的 Authorization 登录凭证和邮箱或设备 ID。中台提供现有用户资料接口供支付站核验身份，并接收商品、付款、续费和订阅状态通知。服务端调用也可以继续使用 App ID/Token。

@@ -1,9 +1,71 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestCancellationLoginBindsBuyerToAuthenticatedProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, email, device, userID, response string
+		status                                int
+		want                                  error
+	}{
+		{name: "email", email: "buyer@example.com", status: 200, response: `{"code":0,"data":{"id":88,"email":"Buyer@example.com"}}`},
+		{name: "device account", device: "test-device", status: 200, response: `{"code":0,"data":{"id":88,"email":"test-device@apple.com"}}`},
+		{name: "verified device", device: "test-device", status: 200, response: `{"code":0,"data":{"id":"88","email":"buyer@example.com","device_id":"TEST-DEVICE"}}`},
+		{name: "another email", email: "other@example.com", status: 200, response: `{"code":0,"data":{"id":88,"email":"buyer@example.com"}}`, want: errCancellationIdentity},
+		{name: "another device", device: "other-device", status: 200, response: `{"code":0,"data":{"id":88,"email":"test-device@apple.com"}}`, want: errCancellationIdentity},
+		{name: "another user", userID: "99", status: 200, response: `{"code":0,"data":{"id":88}}`, want: errCancellationIdentity},
+		{name: "expired", email: "buyer@example.com", status: 403, response: `{}`, want: errCancellationLogin},
+		{name: "failed profile", email: "buyer@example.com", status: 200, response: `{"code":1,"data":{"id":88,"email":"buyer@example.com"}}`, want: errCancellationLogin},
+		{name: "missing success code", email: "buyer@example.com", status: 200, response: `{"data":{"id":88,"email":"buyer@example.com"}}`, want: errCancellationLogin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v3/user/profile" || r.Method != "GET" || r.Header.Get("Authorization") != "user-login-test" {
+					t.Error("unexpected profile verification request")
+				}
+				if r.Header.Get("X-App-Token") != "" {
+					t.Error("server credential was attached to user profile verification")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			defer server.Close()
+			t.Setenv("GOPAY_V3_ORIGIN", server.URL)
+			a := app{hc: server.Client()}
+			r := httptest.NewRequest("POST", "/", nil)
+			r.Header.Set("Authorization", "user-login-test")
+			var req subscriptionCancelRequest
+			req.User.Email, req.User.DeviceID, req.User.UserID = tc.email, tc.device, tc.userID
+			err := a.verifyCancellationLogin(r, req)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCancellationLoginDoesNotForwardCredentialsAcrossRedirect(t *testing.T) {
+	redirected := false
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected = true }))
+	defer target.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer server.Close()
+	t.Setenv("GOPAY_V3_ORIGIN", server.URL)
+	a := app{hc: server.Client()}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "user-login-test")
+	err := a.verifyCancellationLogin(r, subscriptionCancelRequest{})
+	if err == nil || redirected {
+		t.Fatalf("unexpected redirect handling: %v, redirected=%v", err, redirected)
+	}
+}
 
 func TestValidateSubscriptionCancelRequestRequiresBoundUserAndRequestID(t *testing.T) {
 	var req subscriptionCancelRequest

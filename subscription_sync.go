@@ -30,6 +30,66 @@ type subscriptionCancelRequest struct {
 
 var errAmbiguousSubscription = errors.New("multiple subscriptions match this buyer")
 var errCancellationRequestReused = errors.New("cancellation request ID belongs to another buyer")
+var errCancellationLogin = errors.New("user login is invalid or expired")
+var errCancellationIdentity = errors.New("buyer does not match logged-in user")
+
+func (a *app) verifyCancellationLogin(r *http.Request, req subscriptionCancelRequest) error {
+	authorization := r.Header.Get("Authorization")
+	if authorization == "" || len(authorization) > 4096 || strings.ContainsAny(authorization, "\r\n") {
+		return errCancellationLogin
+	}
+	base := normalOrigin(os.Getenv("GOPAY_V3_ORIGIN"))
+	if base == "" {
+		return errors.New("user verification is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	profileRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v3/user/profile", nil)
+	if err != nil {
+		return err
+	}
+	profileRequest.Header.Set("Authorization", authorization)
+	profileRequest.Header.Set("Accept", "application/json")
+	client := *a.hc
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Do(profileRequest)
+	if err != nil {
+		return errors.New("user verification is unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		return errCancellationLogin
+	}
+	if response.StatusCode != http.StatusOK {
+		return errors.New("user verification is unavailable")
+	}
+	var profile struct {
+		Code *int `json:"code"`
+		Data struct {
+			ID       json.Number `json:"id"`
+			Email    string      `json:"email"`
+			DeviceID string      `json:"device_id"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&profile) != nil {
+		return errors.New("invalid user verification response")
+	}
+	id, err := profile.Data.ID.Int64()
+	if err != nil || id < 1 || profile.Code == nil || *profile.Code != 0 {
+		return errCancellationLogin
+	}
+	email := strings.ToLower(cleanEmail(profile.Data.Email))
+	if req.User.UserID != "" && req.User.UserID != strconv.FormatInt(id, 10) {
+		return errCancellationIdentity
+	}
+	if req.User.Email != "" && req.User.Email != email {
+		return errCancellationIdentity
+	}
+	if req.User.DeviceID != "" && req.User.DeviceID != strings.ToLower(profile.Data.DeviceID) && email != req.User.DeviceID+"@apple.com" {
+		return errCancellationIdentity
+	}
+	return nil
+}
 
 // Match the same buyer fields for explicit IDs and identity-only requests.
 const subscriptionBuyerMatch = `
@@ -116,7 +176,8 @@ func middlewareCredentialsMatch(r *http.Request) bool {
 }
 
 func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
-	if !middlewareCredentialsMatch(r) {
+	serverAuthenticated := middlewareCredentialsMatch(r)
+	if !serverAuthenticated && r.Header.Get("Authorization") == "" {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -129,6 +190,20 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	req.User.Email = strings.ToLower(strings.TrimSpace(req.User.Email))
 	req.User.DeviceID = strings.ToLower(req.User.DeviceID)
+	if !serverAuthenticated {
+		err := a.verifyCancellationLogin(r, req)
+		switch {
+		case errors.Is(err, errCancellationLogin):
+			http.Error(w, "User login is invalid or expired", http.StatusUnauthorized)
+			return
+		case errors.Is(err, errCancellationIdentity):
+			http.Error(w, "Buyer does not match logged-in user", http.StatusForbidden)
+			return
+		case err != nil:
+			http.Error(w, "User verification is temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if req.SubscriptionID == 0 {
 		var err error
 		// The wrapper selects the configured Stripe mode, except on the sandbox route.
