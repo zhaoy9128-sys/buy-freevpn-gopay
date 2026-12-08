@@ -269,7 +269,7 @@ func (a *app) receipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := ""
-	if !a.isSandbox() && o.Status == "completed" && o.Source == "web" && a.websiteExists(r.Context(), o.Origin) {
+	if o.Status == "completed" && o.Source == "web" && a.websiteExists(r.Context(), o.Origin) {
 		origin = o.Origin
 	}
 	a.page(w, "receipt", map[string]any{"Order": o, "Origin": origin})

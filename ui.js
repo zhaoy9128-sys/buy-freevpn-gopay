@@ -79,7 +79,7 @@ if (receipt) {
   document.addEventListener('visibilitychange', check);
 }
 
-const completed = document.querySelector('[data-origin][data-email]');
+const completed = document.querySelector('[data-payment-completed][data-origin][data-email]');
 if (completed && window.opener) {
   window.opener.postMessage({ type: 'goxvpn_payment_completed', email: completed.dataset.email }, completed.dataset.origin);
 }

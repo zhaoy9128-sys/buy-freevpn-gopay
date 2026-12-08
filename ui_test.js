@@ -35,3 +35,20 @@ test('billing summary preserves option labels and restores payment button on fai
   assert.equal(button.disabled, false);
   assert.equal(attributes['aria-busy'], undefined);
 });
+
+test('only a completed web receipt notifies its opener using the configured origin', () => {
+  const script = fs.readFileSync(__dirname + '/ui.js', 'utf8');
+  const html = fs.readFileSync(__dirname + '/ui.html', 'utf8');
+  assert.match(html, /\{\{if and \.Origin \(eq \.Order.Status "completed"\) \.Order.Email\}\}data-payment-completed/);
+  const calls = [];
+  const receipt = { dataset: { origin: 'https://xxvpn.co', email: 'buyer@example.com' } };
+  const selector = '[data-payment-completed][data-origin][data-email]';
+  const run = (node, opener) => vm.runInNewContext(script, {
+    document: { querySelector: query => query === selector ? node : null },
+    window: { opener },
+  });
+  run(receipt, { postMessage: (message, origin) => calls.push({ type: message.type, email: message.email, origin }) });
+  assert.deepEqual(calls, [{ type: 'goxvpn_payment_completed', email: 'buyer@example.com', origin: 'https://xxvpn.co' }]);
+  run(null, { postMessage: () => assert.fail('non-completed receipt must not notify') });
+  run(receipt, null);
+});
