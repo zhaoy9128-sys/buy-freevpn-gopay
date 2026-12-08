@@ -269,10 +269,22 @@ func (a *app) receipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := ""
-	if o.Status == "completed" && o.Source == "web" && a.websiteExists(r.Context(), o.Origin) {
+	reason := "ready"
+	if o.Status != "completed" {
+		reason = "payment_not_completed"
+	} else if o.Source != "web" {
+		reason = "not_web_checkout"
+	} else if o.Origin == "" {
+		reason = "origin_missing"
+	} else if !a.websiteExists(r.Context(), o.Origin) {
+		reason = "origin_not_allowed_or_unavailable"
+	} else {
 		origin = o.Origin
+		if o.Email == "" {
+			reason = "email_missing"
+		}
 	}
-	a.page(w, "receipt", map[string]any{"Order": o, "Origin": origin})
+	a.page(w, "receipt", map[string]any{"Order": o, "Origin": origin, "NotifyReason": reason})
 }
 
 func (a *app) legacyReceipt(w http.ResponseWriter, r *http.Request) {

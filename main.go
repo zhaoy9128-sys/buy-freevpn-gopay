@@ -150,6 +150,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v6.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.css", asset("text/css; charset=UTF-8", shadowGoCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.jpg", asset("image/jpeg", shadowGoArtwork))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))

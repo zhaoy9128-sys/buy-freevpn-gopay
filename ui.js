@@ -80,6 +80,18 @@ if (receipt) {
 }
 
 const completed = document.querySelector('[data-payment-completed][data-origin][data-email]');
-if (completed && window.opener) {
-  window.opener.postMessage({ type: 'goxvpn_payment_completed', email: completed.dataset.email }, completed.dataset.origin);
+const receiptInfo = document.querySelector('[data-receipt-status]');
+if (receiptInfo) {
+  const reason = receiptInfo.dataset.notifyReason || 'legacy_receipt';
+  console.info('[payment-notify] receipt', { status: receiptInfo.dataset.receiptStatus, reason, hasOpener: Boolean(window.opener) });
+  if (completed && window.opener) {
+    try {
+      window.opener.postMessage({ type: 'goxvpn_payment_completed', email: completed.dataset.email }, completed.dataset.origin);
+      console.info('[payment-notify] message submitted', { targetOrigin: completed.dataset.origin });
+    } catch (error) {
+      console.error('[payment-notify] postMessage failed', { name: error.name });
+    }
+  } else {
+    console.info('[payment-notify] not sent', { reason: completed ? 'opener_missing' : reason });
+  }
 }

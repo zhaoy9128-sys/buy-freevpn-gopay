@@ -44,8 +44,8 @@ test('only a completed web receipt notifies its opener using the configured orig
   const receipt = { dataset: { origin: 'https://xxvpn.co', email: 'buyer@example.com' } };
   const selector = '[data-payment-completed][data-origin][data-email]';
   const run = (node, opener) => vm.runInNewContext(script, {
-    document: { querySelector: query => query === selector ? node : null },
-    window: { opener },
+    document: { querySelector: query => query === selector ? node : query === '[data-receipt-status]' ? { dataset: { receiptStatus: node ? 'completed' : 'pending', notifyReason: node ? 'ready' : 'payment_not_completed' } } : null },
+    window: { opener }, console,
   });
   run(receipt, { postMessage: (message, origin) => calls.push({ type: message.type, email: message.email, origin }) });
   assert.deepEqual(calls, [{ type: 'goxvpn_payment_completed', email: 'buyer@example.com', origin: 'https://xxvpn.co' }]);
