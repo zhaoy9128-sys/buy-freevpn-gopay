@@ -14,7 +14,20 @@ Authorization: Bearer 后台生成的Token
 Content-Type: application/json
 ```
 
-客户端 ID 和 Token 属于网站，固定不随购买用户变化；`website-shadowgo.org` 必须先在支付后台注册，不能仅修改请求头。不同用户每笔提交自己的 `request_id` 和 `email`。Token 仅在服务端保存，单独交付。
+每个接入网站在支付后台登记一个客户端，使用自己的 `X-Client-Id` 和 Token；凭据固定不随购买用户变化。`website-shadowgo.org` 必须先注册，不能仅修改请求头。不同用户每笔提交自己的 `request_id` 和 `email`。Token 仅保存在对应网站后端。
+
+### 多个网站共用一个回调地址
+
+多个网站可以共用一个付款通知接收地址，前提是这个 HTTPS 接口由你方的统一后端部署，并能处理所有网站的订单。支付站不会替外部网站生成这个接收地址。
+
+1. 在支付后台为每个网站分别创建客户端，保留各自独立的 `X-Client-Id` 和 Token。
+2. 在每个客户端的“正式付款回调地址”和“沙盒付款回调地址”中填写同一个 HTTPS 接收地址。只使用一种环境时，至少填写对应环境的字段。
+3. 统一接收端按请求头 `X-Client-Id` 找到该网站，再用该客户端自己的 Token 校验 `Authorization: Bearer <Token>`。不要让不同网站共用客户端 ID 或 Token。
+4. 接收端按 `event_id` 去重，并在持久化订单成功后返回 HTTP 200 和 `{"success":true}`。用 `test_mode` 区分沙盒与正式订单。
+
+测试与正式通知可以到达同一个 URL。支付站按订单所属客户端选择该订单对应环境的回调字段，并发送对应客户端的 ID 和 Token。后台没有全局回调地址设置，因此同一地址需要分别填入每个客户端。若各网站由不同后端独立处理，则各自填写已部署的接收地址。
+
+每个客户端可使用独立的订单 `request_id`，同一客户端内必须唯一；不同客户端之间可以使用相同的 `request_id`。创建、查单和付款通知均按客户端隔离。
 
 ## 创建付款
 
@@ -68,9 +81,9 @@ Content-Type: application/json
 
 每笔新订单使用新的 `request_id`；创建超时重试必须沿用原值。可改用 `Idempotency-Key` 请求头。相同 ID 配不同邮箱、商品或金额会返回 HTTP 409。
 
-查询：`GET https://buy.freevpn.fyi/api/v1/payments/{id}`，带相同鉴权头。每个客户端只能读取自己的订单。付款成功后支付站会向后台配置的测试回调地址发送 `payment.completed` 通知；网站校验 Token、客户端 ID 和订单金额后按 `event_id` 去重，处理成功返回 HTTP 200：`{"success":true}`。失败通知会自动重试。也可查询订单确认状态。
+查询：`GET https://buy.freevpn.fyi/api/v1/payments/{id}`，带相同鉴权头。每个客户端只能读取自己的订单。付款成功后支付站根据订单环境向该客户端配置的对应回调地址发送 `payment.completed` 通知；网站校验 Token、客户端 ID 和订单金额后按 `event_id` 去重，处理成功返回 HTTP 200：`{"success":true}`。失败通知会自动重试。也可查询订单确认状态。
 
-回调地址由官网后端提供一个已经部署的 HTTPS 接口，然后填入支付后台该客户端的“测试回调”字段；该地址不是 Stripe Webhook，也不是浏览器成功跳转页面。
+回调接收地址由网站后端提供一个已经部署的 HTTPS 接口，然后填入支付后台对应客户端的回调字段；多个客户端可以填写同一个地址。该地址不是 Stripe Webhook，也不是浏览器成功跳转页面。
 
 支付站以 POST JSON 通知，头部为 `Content-Type: application/json`、`X-Client-Id: website-shadowgo.org`、`Authorization: Bearer <该客户端相同 Token>`、`Idempotency-Key: <event_id>`。目前采用 HTTPS + Bearer Token 校验，不额外要求 HMAC/RSA 签名。网站校验凭证、核对本地订单的金额/币种/测试环境，按事件去重并持久化成功后才应答；重复通知返回相同成功结果。
 
