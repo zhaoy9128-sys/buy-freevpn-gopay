@@ -85,6 +85,17 @@ func (a *app) websiteExists(ctx context.Context, origin string) bool {
 	return a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM websites WHERE origin=$1)", origin).Scan(&exists) == nil && exists
 }
 
+// An unconfigured website return target must not prevent a customer from
+// paying. Keep only origins explicitly registered in the website allowlist;
+// an empty result disables website callbacks and browser return messaging.
+func paymentReturnOrigin(ctx context.Context, raw string, configured func(context.Context, string) bool) string {
+	origin := normalOrigin(raw)
+	if origin == "" || configured == nil || !configured(ctx, origin) {
+		return ""
+	}
+	return origin
+}
+
 func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	if !a.ready() {
 		http.Error(w, "Payments are being configured", 503)
@@ -128,11 +139,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid website buyer reference", 400)
 			return
 		}
-		o.Origin = normalOrigin(v.Get("return_origin"))
-		if (v.Get("return_origin") != "" && o.Origin == "") || !a.websiteExists(r.Context(), o.Origin) {
-			http.Error(w, "Website is not configured", 400)
-			return
-		}
+		o.Origin = paymentReturnOrigin(r.Context(), v.Get("return_origin"), a.websiteExists)
 		if o.Email == "" {
 			http.Error(w, "Enter a valid email address", 400)
 			return
