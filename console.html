@@ -5,8 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v9.css">
-  <script defer src="{{.Prefix}}/assets/console-v6.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v10.css">
+  <script defer src="{{.Prefix}}/assets/console-v7.js"></script>
 </head>
 {{end}}
 
@@ -90,6 +90,7 @@
 <section class="panel" id="payments">
  <div class="panel-heading"><div><h1>支付设置</h1><p>分别管理 Stripe 沙盒和正式环境。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
  <div class="panel-body">
+ <div class="settings-card"><h2>QR NSPK · 银行支付</h2><p>{{if .NSPKConfigured}}商户密钥已在服务器配置{{else}}尚未配置商户密钥{{end}}。正式环境的全部 USD/RUB 单次购买共用此通道；订阅使用 Stripe。付款链接追加 payment_method=nspk 即可默认选择。</p><p>回调地址：{{.NSPKWebhookURL}}。退款 API 尚未提供，QR NSPK 订单需在收款方后台办理退款，不能使用 Stripe 退款入口。</p></div>
  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
  <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
  <p class="settings-help">切换后新订单使用所选环境，已有订单的回调和续费按原环境处理。沙盒订单带测试标记同步到中台，官网回传保持隔离；/go-pay/ 链接使用沙盒。</p>
@@ -191,7 +192,7 @@
             <button class="button primary" type="submit">保存商品</button>
           </form>
           {{if $p.ID}}
-            {{if and $p.OneTime $p.Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web">官网单次付款 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app">App 单次付款 ↗</a></p>{{end}}
+            {{if $p.Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-name="{{$p.Name}}" data-product-slug="{{$p.Slug}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{$p.OneTime}}">商品付款链接 ↗</button></p>{{end}}
             <h3>订阅套餐</h3>
             {{range $p.Plans}}
             <form class="field-grid plan-form" action="{{$.Prefix}}/admin/plan" method="post">
@@ -221,7 +222,7 @@
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
-          <td><div class="row-actions">{{if .Active}}<a class="button" href="{{$.Prefix}}/checkout/?product={{.Slug}}&amp;source=web" target="_blank" rel="noopener noreferrer">商品链接 ↗</a>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
+          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}">商品链接 ↗</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
         </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}
@@ -267,10 +268,10 @@
 
       {{if eq .View "payment_logs"}}
 <section class="panel" id="payment-logs">
-        <div class="panel-heading"><div><h2>支付日志</h2><p>逐笔查看 Stripe 付款确认、中台 V3 推送和官网回传回执。</p></div></div>
+        <div class="panel-heading"><div><h2>支付日志</h2><p>逐笔查看支付通道付款确认、中台 V3 推送和官网回传回执。</p></div></div>
 {{template "list-search" .}}
         <div class="table-scroll" tabindex="0" aria-label="逐笔支付日志">
-          <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>Stripe 付款确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
+          <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>支付通道确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
           <tbody>{{range .PaymentLogs}}<tr>
             <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{if .AllowTestEntitlements}} · 请求测试权益{{end}}{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
             <td><strong>{{.Name}}</strong><small><code class="product-slug">{{.Slug}}</code></small></td>
@@ -287,6 +288,21 @@
 {{end}}
     </main>
   </div>
+
+<dialog class="payment-link-dialog" data-payment-link-dialog aria-labelledby="payment-links-title">
+  <div class="payment-link-top"><div><span class="eyebrow">PAYMENT LINKS</span><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
+  <p data-links-product class="settings-help"></p>
+  <div class="payment-link-options">
+    <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong>Stripe · 单次付款 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
+    <a class="payment-link-option" data-link-nspk target="_blank" rel="noopener noreferrer"><strong>QR NSPK · 单次付款 ↗</strong><span>银行支付 · 使用商品现有价格</span></a>
+    <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
+  </div>
+  <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>
+  <label class="payment-link-copy">当前链接<input data-links-url readonly aria-label="付款链接"></label>
+  <button class="button" type="button" data-links-copy>复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
+  <p class="settings-help">QR NSPK 仅支持正式环境单次付款，不支持自动续扣；自动续订需商品已配置有效订阅套餐。</p>
+</dialog>
+
 </body>
 </html>
 {{end}}

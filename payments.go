@@ -166,6 +166,18 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid purchase mode", 400)
 		return
 	}
+	method := v.Get("payment_method")
+	if method == "" {
+		method = "stripe"
+	}
+	if method != "stripe" && method != "nspk" {
+		http.Error(w, "Invalid payment method", 400)
+		return
+	}
+	if method == "nspk" && (!a.nspkReady() || o.Period != "" || (o.Currency != "usd" && o.Currency != "rub")) {
+		http.Error(w, "QR NSPK is available for one-time USD/RUB payments in live mode only.", 400)
+		return
+	}
 	ctx := r.Context()
 	err = a.reserveOrder(ctx, o, a.isSandbox())
 	if errors.Is(err, errDuplicateSubscription) {
@@ -187,6 +199,25 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	if saved.Status == "completed" {
 		respond(w, 200, map[string]string{"url": a.receiptURL(key)})
+		return
+	}
+	// Atomically choose a gateway so retries cannot charge the same order twice
+	// through two different providers.
+	var claimed int64
+	err = a.db.QueryRowContext(ctx, `UPDATE orders SET payment_method=$2
+		WHERE id=$1 AND status='pending' AND (payment_method=$2 OR (payment_method='' AND ($2='stripe' OR stripe_session IS NULL OR stripe_session=''))) RETURNING id`, saved.ID, method).Scan(&claimed)
+	if err != nil || (saved.Session != "" && method != "stripe") {
+		http.Error(w, "This checkout already uses another payment method. Open a new checkout to change it.", 409)
+		return
+	}
+	if method == "nspk" {
+		link, e := a.openNSPK(ctx, saved, r)
+		if e != nil {
+			log.Printf("order %d QR NSPK: %v", saved.ID, e)
+			http.Error(w, "Unable to open QR NSPK payment. Please retry this checkout or contact support.", 502)
+			return
+		}
+		respond(w, 200, map[string]string{"url": link})
 		return
 	}
 	s, err := a.checkoutSession(ctx, saved)
@@ -450,7 +481,7 @@ func (a *app) finishOneTime(ctx context.Context, s stripeSession) error {
 	if err != nil {
 		return err
 	}
-	if o.Period != "" || o.Amount != s.AmountTotal || o.Currency != s.Currency || (o.Session != "" && o.Session != s.ID) {
+	if o.Method == "nspk" || o.Period != "" || o.Amount != s.AmountTotal || o.Currency != s.Currency || (o.Session != "" && o.Session != s.ID) {
 		return errors.New("payment does not match order")
 	}
 	if o.Status == "completed" {

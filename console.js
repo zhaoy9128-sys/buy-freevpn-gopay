@@ -185,3 +185,58 @@ if (overview) {
   observer.observe(revenue.parentElement);
   observer.observe(donut.parentElement);
 }
+
+const paymentLinks = document.querySelector('[data-payment-link-dialog]');
+if (paymentLinks) {
+  const source = paymentLinks.querySelector('[data-links-source]');
+  const output = paymentLinks.querySelector('[data-links-url]');
+  const status = paymentLinks.querySelector('[data-links-status]');
+  const choices = [
+    [paymentLinks.querySelector('[data-link-stripe]'), 'stripe', '0'],
+    [paymentLinks.querySelector('[data-link-nspk]'), 'nspk', '0'],
+    [paymentLinks.querySelector('[data-link-subscribe]'), 'stripe', '1'],
+  ];
+  let selected;
+  let current;
+  function selectLink(link) {
+    selected = link;
+    output.value = link.href;
+    choices.forEach(([a]) => a.classList.toggle('selected', a === link));
+  }
+  function updatePaymentLinks() {
+    choices.forEach(([link, method, subscribe]) => {
+      const url = new URL(current.dataset.checkoutBase, location.origin);
+      url.searchParams.set('product', current.dataset.productSlug);
+      url.searchParams.set('source', source.value);
+      url.searchParams.set('subscribe', subscribe);
+      url.searchParams.set('payment_method', method);
+      link.href = url.href;
+      link.hidden = subscribe === '0' && current.dataset.oneTime !== 'true';
+    });
+    if (!selected || selected.hidden) selected = choices.find(([link]) => !link.hidden)[0];
+    selectLink(selected);
+  }
+  document.querySelectorAll('[data-product-links]').forEach(button => {
+    button.addEventListener('click', () => {
+      current = button;
+      selected = null;
+      paymentLinks.querySelector('[data-links-product]').textContent = button.dataset.productName;
+      source.value = 'web';
+      status.textContent = '点击付款方式打开；也可选中后复制对应链接。';
+      updatePaymentLinks();
+      paymentLinks.showModal();
+    });
+  });
+  choices.forEach(([link]) => {
+    link.addEventListener('focus', () => selectLink(link));
+    link.addEventListener('pointerenter', () => selectLink(link));
+    link.addEventListener('click', () => selectLink(link));
+  });
+  source.addEventListener('change', updatePaymentLinks);
+  paymentLinks.querySelector('[data-links-close]').addEventListener('click', () => paymentLinks.close());
+  paymentLinks.addEventListener('click', event => { if (event.target === paymentLinks) paymentLinks.close(); });
+  paymentLinks.querySelector('[data-links-copy]').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(output.value); status.textContent = '链接已复制。'; }
+    catch (_) { output.focus(); output.select(); status.textContent = '请复制已选中的链接。'; }
+  });
+}

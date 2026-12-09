@@ -48,7 +48,7 @@ func TestOverviewTemplateRendersDataAndEscapesProductNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := output.String()
-	for _, required := range []string{"收入趋势", "付款构成", "商品收入排行", "中台推送", "沙盒模拟数据", "−3.01", "data-overview=", "console-v9.css"} {
+	for _, required := range []string{"收入趋势", "付款构成", "商品收入排行", "中台推送", "沙盒模拟数据", "−3.01", "data-overview=", "console-v10.css"} {
 		if !strings.Contains(body, required) {
 			t.Fatalf("overview omitted %q", required)
 		}

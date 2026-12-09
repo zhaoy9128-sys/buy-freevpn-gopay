@@ -88,7 +88,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 		"ShadowGoVPN-VIP-Month", "ShadowGoVPN-VIP-Week", "NexrayVPN-SVIP-Year",
 		"共 18 条", "第 1 / 2 页", "rel=\"next\"", "<svg viewBox=\"0 0 24 24\"",
 		"中台同步", "同步失败", "catalog notification HTTP 503", "重试同步",
-		"商品链接", "product=shadowgovpn-vip-month&amp;source=web", "product=nexrayvpn-svip-year&amp;source=web",
+		"商品链接", `data-product-slug="shadowgovpn-vip-month"`, `data-product-slug="nexrayvpn-svip-year"`, "data-payment-link-dialog", "data-link-nspk",
 	} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product list omitted %q", value)
@@ -121,7 +121,7 @@ func TestPaymentLogRendersStripeAndDeliveryStates(t *testing.T) {
 	}
 	body := out.String()
 	for _, value := range []string{
-		"支付日志", "Stripe 付款", "中台 V3", "官网回传", "已确认", "中台推送成功",
+		"支付日志", "支付通道", "中台 V3", "官网回传", "已确认", "中台推送成功",
 		"中台已确认接收", "notification HTTP 500", "沙盒",
 		"2026-12-03 09:02:03",
 	} {

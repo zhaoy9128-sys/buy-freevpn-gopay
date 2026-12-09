@@ -108,6 +108,8 @@ func adminPeriodLabel(period string) string {
 
 func adminMethodLabel(method string) string {
 	switch method {
+	case "nspk":
+		return "QR NSPK"
 	case "stripe":
 		return "Stripe"
 	case "stripe_alipay":

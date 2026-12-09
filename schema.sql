@@ -201,3 +201,16 @@ ON CONFLICT(product_id) DO NOTHING;
 INSERT INTO subscription_syncs(subscription_id)
 SELECT id FROM subscriptions WHERE cancel_at_period_end AND NOT legacy
 ON CONFLICT(subscription_id) DO NOTHING;
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS gateway_reference text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS nspk_payments (
+    order_id bigint PRIMARY KEY REFERENCES orders(id),
+    token text UNIQUE,
+    payment_url text NOT NULL DEFAULT '',
+    state text NOT NULL DEFAULT 'creating',
+    next_check timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS nspk_payments_pending ON nspk_payments(next_check) WHERE state IN ('init','pending');
+ALTER TABLE nspk_payments ADD COLUMN IF NOT EXISTS processing_url text NOT NULL DEFAULT '';

@@ -95,7 +95,7 @@ type order struct {
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(stripe_payment,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
 	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements)
@@ -156,8 +156,10 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
@@ -166,6 +168,8 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/api/v3/application/woocommerce/subscription/cancel", a.withStripe("active", (*app).cancelSubscriptionAPI))
 	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.withStripe("order", (*app).receipt))
 	mux.HandleFunc("GET "+a.prefix+"/stripe/return", a.withStripe("order", (*app).stripeReturn))
+	mux.HandleFunc("POST "+a.prefix+"/nspk/webhook", a.nspkWebhook)
+	mux.HandleFunc("GET "+a.prefix+"/nspk/return", a.nspkReturn)
 	mux.HandleFunc("POST "+a.prefix+"/stripe/webhook", a.withStripe("webhook", (*app).webhook))
 	mux.HandleFunc("GET "+a.prefix+"/admin/login", a.loginPage)
 	mux.HandleFunc("POST "+a.prefix+"/admin/login", a.login)
@@ -183,6 +187,7 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/retry", a.admin(a.retrySubscriptionSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
+		go a.runNSPKChecks()
 		go a.runDeliveries()
 		go a.runCatalogSyncs()
 		go a.runSubscriptionSyncs()
@@ -280,6 +285,9 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 	data["Prefix"] = a.prefix
 	data["Ready"] = a.ready()
 	data["Sandbox"] = a.isSandbox()
+	data["NSPKReady"] = a.nspkReady()
+	data["NSPKConfigured"] = nspkKey() != ""
+	data["NSPKWebhookURL"] = a.base + "/nspk/webhook"
 	if name == "login" || name == "admin" {
 		w.Header().Set("Referrer-Policy", "same-origin")
 	}
@@ -382,6 +390,18 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid purchase type", 400)
 		return
 	}
+	method := q.Get("payment_method")
+	if method == "" {
+		method = "stripe"
+	}
+	if method != "stripe" && method != "nspk" {
+		http.Error(w, "Invalid payment method", 400)
+		return
+	}
+	if method == "nspk" && (subscribe == "1" || !a.nspkReady()) {
+		http.Error(w, "QR NSPK is available for live one-time payments only", 400)
+		return
+	}
 	scheme := q.Get("scheme_id")
 	if subscribe == "1" && scheme != "" {
 		for _, pl := range p.Plans {
@@ -391,7 +411,7 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token()})
+	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token(), "PaymentMethod": method})
 }
 
 func cleanEmail(raw string) string {
