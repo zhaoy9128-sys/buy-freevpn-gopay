@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -115,6 +114,30 @@ type paymentChoice struct {
 	Description string `json:"description"`
 }
 
+func resolvePaymentRegion(ctx context.Context, r *http.Request, o order) (region, ip, source string) {
+	ip = paymentClientIP(r)
+	if o.Method != "" {
+		return o.DetectedRegion, ip, o.RegionSource
+	}
+	region = lookupPaymentRegion(ctx, ip)
+	source = "ip"
+	if region == "" && o.ClientIP != "" {
+		region = lookupPaymentRegion(ctx, o.ClientIP)
+		source = "website_ip"
+		if ip == "" {
+			ip = o.ClientIP
+		}
+	}
+	if region == "" {
+		region = o.Region
+		source = "website"
+	}
+	if region == "" {
+		source = "unknown"
+	}
+	return
+}
+
 func (a *app) apiPaymentMethods(o order, region string) []paymentChoice {
 	if region == "RU" {
 		if a.dukpayReady(o.TestMode) {
@@ -132,10 +155,11 @@ func (a *app) apiPaymentMethods(o order, region string) []paymentChoice {
 // DukPay V2 requires an RSA merchant private key and DukPay platform public
 // key in addition to SecretId. A shared SecretKey alone cannot sign/encrypt V2.
 func (a *app) dukpayReady(test bool) bool {
-	if !test || a.prefix != "" {
+	if !test || a.db == nil {
 		return false
 	}
-	return strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_TEST_SECRET_ID")) != "" &&
-		strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_TEST_MERCHANT_PRIVATE_KEY")) != "" &&
-		strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_TEST_PLATFORM_PUBLIC_KEY")) != ""
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := a.loadDukPayConfig(ctx)
+	return err == nil
 }

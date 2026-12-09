@@ -172,21 +172,13 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	clientIP := paymentClientIP(r)
-	region := lookupPaymentRegion(r.Context(), clientIP)
-	source := "ip"
-	if region == "" {
-		region = o.Region
-		source = "website"
-		if region == "" {
-			source = "unknown"
-		}
+	if o.Status == "completed" {
+		http.Redirect(w, r, a.receiptURL(o.Key), 303)
+		return
 	}
-	if ip := clientIP; ip != "" {
-		o.ClientIP = ip
-	}
+	region, _, source := resolvePaymentRegion(r.Context(), r, o)
 	o.DetectedRegion, o.RegionSource = region, source
-	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET buyer_ip=$2,detected_region=$3,region_source=$4,buyer_region=CASE WHEN $3<>'' THEN $3 ELSE buyer_region END WHERE id=$1", o.ID, clientIP, region, source); err != nil {
+	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method=''", o.ID, region, source); err != nil {
 		http.Error(w, "Payment unavailable", 503)
 		return
 	}
@@ -214,24 +206,48 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := r.PostForm.Get("key")
-	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND api_client_id IS NOT NULL AND NOT legacy AND status='pending'", key))
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND api_client_id IS NOT NULL AND NOT legacy", key))
 	if err != nil {
 		http.Error(w, "Payment unavailable", 404)
 		return
 	}
-	ip := paymentClientIP(r)
-	region := lookupPaymentRegion(r.Context(), ip)
-	source := "ip"
-	if region == "" {
-		region = o.Region
-		source = "website"
+	if o.Status == "completed" {
+		respond(w, 200, map[string]string{"url": a.receiptURL(o.Key)})
+		return
 	}
+	if o.Status != "pending" {
+		http.Error(w, "Payment is closed", 409)
+		return
+	}
+	region, ip, source := resolvePaymentRegion(r.Context(), r, o)
 	method := "stripe"
 	if region == "RU" {
 		method = "dukpay"
 	}
 	if method == "dukpay" {
-		http.Error(w, "Dukpay V2 test credentials require the merchant RSA private key and Dukpay platform RSA public key in addition to SecretId", 503)
+		if !a.dukpayReady(true) {
+			http.Error(w, "DukPay test configuration is incomplete", 503)
+			return
+		}
+		if ip == "" {
+			ip = o.ClientIP
+		}
+		if ip == "" {
+			http.Error(w, "Buyer IP is required for Russian payments", 400)
+			return
+		}
+		var claimed int64
+		err = a.db.QueryRowContext(r.Context(), "UPDATE orders SET payment_method='dukpay',detected_region=$2,region_source=$3 WHERE id=$1 AND status='pending' AND (payment_method IN ('','dukpay')) RETURNING id", o.ID, region, source).Scan(&claimed)
+		if err != nil {
+			http.Error(w, "Payment already initialized; reopen checkout", 409)
+			return
+		}
+		link, e := a.openDukPay(r.Context(), o, ip)
+		if e != nil {
+			http.Error(w, "Unable to initialize DukPay test payment; please retry the same order", 502)
+			return
+		}
+		respond(w, 200, map[string]string{"url": link})
 		return
 	}
 	if !a.ready() {
@@ -239,7 +255,7 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var claimed int64
-	err = a.db.QueryRowContext(r.Context(), "UPDATE orders SET payment_method='stripe',buyer_ip=$2,detected_region=$3,region_source=$4 WHERE id=$1 AND status='pending' AND (payment_method IN ('','stripe')) RETURNING id", o.ID, ip, region, source).Scan(&claimed)
+	err = a.db.QueryRowContext(r.Context(), "UPDATE orders SET payment_method='stripe',detected_region=$2,region_source=$3 WHERE id=$1 AND status='pending' AND (payment_method IN ('','stripe')) RETURNING id", o.ID, region, source).Scan(&claimed)
 	if err != nil {
 		http.Error(w, "Payment already initialized; reopen checkout", 409)
 		return

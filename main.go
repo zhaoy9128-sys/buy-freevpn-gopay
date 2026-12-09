@@ -181,7 +181,10 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/api/v1/payments/{id}", a.paymentAPIAuth(a.getPaymentAPI))
 	mux.HandleFunc("GET "+a.prefix+"/pay/{$}", a.withStripe("order", (*app).hostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment-order", a.withStripe("start", (*app).startHostedAPIPayment))
+	mux.HandleFunc("POST "+a.prefix+"/dukpay/webhook", a.dukpayWebhook)
+	mux.HandleFunc("GET "+a.prefix+"/dukpay/return", a.withStripe("order", (*app).dukpayReturn))
 	mux.HandleFunc("POST "+a.prefix+"/admin/payment-client", a.admin(a.savePaymentAPIClient))
+	mux.HandleFunc("POST "+a.prefix+"/admin/dukpay", a.admin(a.saveDukPaySettings))
 	mux.HandleFunc("GET "+a.prefix+"/admin/payment-client/token", a.admin(a.paymentAPIClientToken))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.withStripe("start", (*app).startPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/v3/application/woocommerce/subscription/cancel", a.withStripe("active", (*app).cancelSubscriptionAPI))
@@ -207,6 +210,7 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runPaymentAPIDeliveries()
+		go a.runDukPayChecks()
 		go a.runNSPKChecks()
 		go a.runDeliveries()
 		go a.runCatalogSyncs()
@@ -303,7 +307,9 @@ func (a *app) page(w http.ResponseWriter, name string, data map[string]any) {
 
 func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data map[string]any) {
 	data["Prefix"] = a.prefix
-	data["Ready"] = a.ready()
+	if name != "api_checkout" {
+		data["Ready"] = a.ready()
+	}
 	data["Sandbox"] = a.isSandbox()
 	data["NSPKReady"] = a.nspkReady()
 	data["NSPKConfigured"] = nspkKey() != ""

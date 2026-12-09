@@ -111,6 +111,8 @@ func adminMethodLabel(method string) string {
 	switch method {
 	case "nspk":
 		return "QR NSPK"
+	case "dukpay":
+		return "DukPay（测试）"
 	case "stripe":
 		return "Stripe"
 	case "stripe_alipay":

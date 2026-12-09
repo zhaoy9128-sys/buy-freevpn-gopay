@@ -33,7 +33,7 @@ Content-Type: application/json
 
 支付页会优先根据买家打开页面时的 IP 判断地区；识别失败时使用网站提交的 `client_ip` 对应地区，再失败时使用 `region`。支付站不会用网站服务器 IP 代替买家 IP。IP 地理查询使用 ipwho.is，可能存在查询失败或 VPN 影响地区判断的情况。
 
-路由固定由支付站执行：检测为俄罗斯（RU）走 Dukpay 测试通道，其他地区走 Stripe 测试通道。网站不能在请求中指定或覆盖支付通道。Dukpay 测试通道需要 Dukpay V2 所需的商户 RSA 私钥和平台 RSA 公钥配置齐全后才可完成联调。
+路由固定由支付站执行：检测为俄罗斯（RU）走 Dukpay 测试通道，其他地区走 Stripe 测试通道。网站不能在请求中指定或覆盖支付通道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 payment.completed。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 目前对 BANK_CARD 和 SBP 测试下单均返回 2018（no channel is currently available），需收款方为商户开通俄罗斯通道；接口部署不代表通道已开通。
 
 成功响应示例：
 

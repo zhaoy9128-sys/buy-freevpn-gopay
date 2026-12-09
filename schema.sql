@@ -235,6 +235,27 @@ CREATE TABLE IF NOT EXISTS payment_api_deliveries (
 );
 CREATE INDEX IF NOT EXISTS payment_api_deliveries_next ON payment_api_deliveries(next_at) WHERE status IN ('queued','sending');
 
+CREATE TABLE IF NOT EXISTS dukpay_test_settings (
+    id boolean PRIMARY KEY DEFAULT true CHECK (id),
+    secret_id bytea NOT NULL DEFAULT ''::bytea,
+    merchant_private_key bytea NOT NULL DEFAULT ''::bytea,
+    platform_public_key bytea NOT NULL DEFAULT ''::bytea,
+    product_id text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dukpay_payments (
+    order_id bigint PRIMARY KEY REFERENCES orders(id),
+    business_no text UNIQUE NOT NULL,
+    order_no text UNIQUE,
+    payment_url text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'creating',
+    last_result text NOT NULL DEFAULT '',
+    next_check timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dukpay_payments_pending ON dukpay_payments(next_check) WHERE status IN ('creating','init','unknown');
+
 ALTER TABLE payment_api_clients ADD COLUMN IF NOT EXISTS test_callback text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_region text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_ip text NOT NULL DEFAULT '';

@@ -244,13 +244,13 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	}
 	id := strconv.FormatInt(o.ID, 10)
 	cancelQuery := url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}}
-	cancelURL := a.base + a.prefix + "/checkout/?" + cancelQuery.Encode()
-	if o.APIClient != "" {
-		cancelURL = a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
-	}
 	if o.Period != "" {
 		cancelQuery.Set("subscribe", "1")
 		cancelQuery.Set("scheme_id", o.Scheme)
+	}
+	cancelURL := a.base + a.prefix + "/checkout/?" + cancelQuery.Encode()
+	if o.APIClient != "" {
+		cancelURL = a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
 	}
 	v := url.Values{
 		"mode":                                   {"payment"},
@@ -485,7 +485,7 @@ func (a *app) finishOneTime(ctx context.Context, s stripeSession) error {
 	if err != nil {
 		return err
 	}
-	if o.Method == "nspk" || o.Period != "" || o.Amount != s.AmountTotal || o.Currency != s.Currency || (o.Session != "" && o.Session != s.ID) {
+	if (o.Method != "" && o.Method != "stripe") || o.Period != "" || o.Amount != s.AmountTotal || o.Currency != s.Currency || (o.Session != "" && o.Session != s.ID) {
 		return errors.New("payment does not match order")
 	}
 	if o.Status == "completed" {

@@ -1,0 +1,222 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testDukPayKeys(t *testing.T) (dukPayConfig, *rsa.PrivateKey) {
+	t.Helper()
+	merchant, e := rsa.GenerateKey(rand.Reader, 2048)
+	if e != nil {
+		t.Fatal(e)
+	}
+	platform, e := rsa.GenerateKey(rand.Reader, 2048)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return dukPayConfig{SecretID: "dukpay-mock-id", MerchantPrivate: merchant, PlatformPublic: &platform.PublicKey}, platform
+}
+func dukPayTestSign(t *testing.T, key *rsa.PrivateKey, id, req, stamp, api string, b []byte) string {
+	t.Helper()
+	h := sha256.Sum256([]byte(id + req + stamp + api + string(b)))
+	sig, e := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
+	if e != nil {
+		t.Fatal(e)
+	}
+	return base64.StdEncoding.EncodeToString(sig)
+}
+
+func TestDukPayV2Protocol(t *testing.T) {
+	cfg, platform := testDukPayKeys(t)
+	var a app
+	_, b, e := a.dukPayEncrypt(cfg, "req-001", "orderCreateV2", []byte(`{"businessNo":"test"}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var env dukPayEnvelope
+	json.Unmarshal(b, &env)
+	reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
+	plain, e := dukPayDecrypt(reverse, "req-001", "orderCreateV2", env)
+	if e != nil || string(plain) != `{"businessNo":"test"}` {
+		t.Fatal("provider could not decrypt", e)
+	}
+	if _, e = dukPayDecrypt(reverse, "wrong-key", "orderCreateV2", env); e == nil {
+		t.Fatal("wrong AAD accepted")
+	}
+	sig := dukPayTestSign(t, platform, cfg.SecretID, "req-001", "123", "orderCreateV2", b)
+	if !dukPayVerify(cfg, "req-001", "123", "orderCreateV2", b, sig) || dukPayVerify(cfg, "req-001", "123", "orderCreateV2", append(b, ' '), sig) {
+		t.Fatal("exact response body signature check failed")
+	}
+	a.hc = &http.Client{Transport: refundTestTransport(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		api := r.Header.Get("X-DUKPAY-API")
+		req := r.Header.Get("X-DUKPAY-REQ-KEY")
+		stamp := r.Header.Get("X-DUKPAY-TIMESTAMP")
+		if r.URL.String() != dukPayTestEndpoint || r.Method != "POST" || r.Header.Get("X-DUKPAY-SIGN-VERSION") != "V2" {
+			t.Fatal("wrong endpoint or protocol")
+		}
+		_, signature, _ := strings.Cut(r.Header.Get("Authorization"), ",Signature=")
+		if !dukPayVerify(reverse, req, stamp, api, body, signature) {
+			t.Fatal("invalid merchant request signature")
+		}
+		var request dukPayEnvelope
+		json.Unmarshal(body, &request)
+		if _, e := dukPayDecrypt(reverse, req, api, request); e != nil {
+			t.Fatal(e)
+		}
+		response, _, e := a.dukPayEncrypt(reverse, req, api, []byte(`{"orderNo":"provider-1","businessNo":"test","currency":"USD","orderAmount":"1.25","status":"init"}`))
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, _ := json.Marshal(map[string]any{"code": 0, "data": response})
+		h := make(http.Header)
+		h.Set("X-DUKPAY-RESP-SIGN", dukPayTestSign(t, platform, cfg.SecretID, req, stamp, api, raw))
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	})}
+	response, _, _, e := a.dukPayCall(context.Background(), cfg, "orderQueryV2", map[string]string{"businessNo": "test"})
+	if e != nil || !strings.Contains(string(response), `"orderAmount":"1.25"`) {
+		t.Fatal("mock encrypted API call failed", e)
+	}
+}
+
+// Explicit operator-only probe. No credentials or key paths are in Git.
+func TestDukPayTestEnvironmentProbe(t *testing.T) {
+	dir := os.Getenv("GOPAY_DUKPAY_PROBE_DIR")
+	if dir == "" {
+		t.Skip("DukPay test credentials not supplied")
+	}
+	read := func(name string) string {
+		b, e := os.ReadFile(filepath.Join(dir, name))
+		if e != nil {
+			t.Fatal("probe config missing:", name)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	cfg := dukPayConfig{SecretID: read("secret_id.txt")}
+	var e error
+	cfg.MerchantPrivate, e = decodeDukPayPrivate(read("merchant_private.pk8.b64"))
+	if e != nil {
+		t.Fatal("private key format", e)
+	}
+	cfg.PlatformPublic, e = decodeDukPayPublic(read("platform_public.b64"))
+	if e != nil {
+		t.Fatal("platform public key format", e)
+	}
+	a := app{hc: &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	api := "orderQueryV2"
+	var request any = map[string]string{"businessNo": "GP-PROBE-NOT-PAID-" + strconv.FormatInt(time.Now().Unix(), 10)}
+	if os.Getenv("GOPAY_DUKPAY_PROBE_CREATE") == "1" {
+		api = "orderCreateV2"
+		method := os.Getenv("GOPAY_DUKPAY_PROBE_METHOD")
+		if method == "" {
+			method = "BANK_CARD"
+		}
+		request = map[string]any{"businessNo": "GP-QA-" + strconv.FormatInt(time.Now().UnixNano(), 10), "country": "RUS", "currency": "USD", "orderAmount": "1.00", "paymentMethod": method, "callbackUrl": "https://buy.freevpn.fyi/dukpay/webhook", "redirectUrl": "https://buy.freevpn.fyi/", "properties": map[string]string{"clientIp": "77.88.8.8", "device": "pc", "description": "DukPay test integration"}}
+	}
+	data, _, _, e := a.dukPayCall(context.Background(), cfg, api, request)
+	if e != nil {
+		t.Fatal("DukPay test query", e)
+	}
+	t.Log("DukPay test API response verified and decrypted; payload size", len(data))
+	if api == "orderCreateV2" {
+		var result dukPayOrderData
+		if json.Unmarshal(data, &result) != nil {
+			t.Fatal("invalid decoded order")
+		}
+		var attrs dukPayCreateAttrs
+		_ = json.Unmarshal(result.ChannelAttrs, &attrs)
+		t.Logf("DukPay test creation status=%s currency=%s amount=%s checkout_link=%t", result.Status, result.Currency, result.OrderAmount, dukPayCheckoutURL(attrs.CheckoutURL))
+		if e = os.WriteFile(filepath.Join(dir, "probe-create-response.json"), data, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
+	t.Helper()
+	cfg, platform := testDukPayKeys(t)
+	priv, _ := x509.MarshalPKCS8PrivateKey(cfg.MerchantPrivate)
+	pub, _ := x509.MarshalPKIXPublicKey(cfg.PlatformPublic)
+	sid, _ := sealSetting(cfg.SecretID, "dukpay-test:secret-id")
+	pr, _ := sealSetting(base64.StdEncoding.EncodeToString(priv), "dukpay-test:merchant-private")
+	pu, _ := sealSetting(base64.StdEncoding.EncodeToString(pub), "dukpay-test:platform-public")
+	if _, e := a.db.Exec("INSERT INTO dukpay_test_settings(id,secret_id,merchant_private_key,platform_public_key,enabled) VALUES(true,$1,$2,$3,true)", sid, pr, pu); e != nil {
+		t.Fatal(e)
+	}
+	var id int64
+	key := token()
+	if e := a.db.QueryRow("INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,api_client_id,test_mode,payment_method) VALUES($1,'mock','DukPay test',125,'usd','web','mock@example.com','api-test-a',true,'dukpay') RETURNING id", key).Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	business := "GP" + strconv.FormatInt(id, 10)
+	if _, e := a.db.Exec("INSERT INTO dukpay_payments(order_id,business_no,status) VALUES($1,$2,'unknown')", id, business); e != nil {
+		t.Fatal(e)
+	}
+	incoming := dukPayOrderData{OrderNo: "mock-provider-1", BusinessNo: business, Status: "success", Currency: "USD", OrderAmount: "1.25"}
+	notify := func(data dukPayOrderData, tamper bool) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(data)
+		reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
+		_, b, e := a.dukPayEncrypt(reverse, "notify-001", "dukpay-callback", raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		req := httptest.NewRequest("POST", "/dukpay/webhook", bytes.NewReader(b))
+		req.Header.Set("X-DUKPAY-API", "dukpay-callback")
+		req.Header.Set("callback-type", "payment_order")
+		req.Header.Set("X-DUKPAY-REQ-KEY", "notify-001")
+		req.Header.Set("X-DUKPAY-TIMESTAMP", "123")
+		sig := dukPayTestSign(t, platform, cfg.SecretID, "notify-001", "123", "dukpay-callback", b)
+		if tamper {
+			sig = "invalid"
+		}
+		req.Header.Set("X-DUKPAY-RESP-SIGN", sig)
+		w := httptest.NewRecorder()
+		a.dukpayWebhook(w, req)
+		return w
+	}
+	if w := notify(incoming, true); w.Code != 400 {
+		t.Fatal("tampered callback accepted", w.Code)
+	}
+	mismatch := incoming
+	mismatch.OrderAmount = "1.26"
+	if w := notify(mismatch, false); w.Code != 503 {
+		t.Fatal("mismatching payment accepted", w.Code)
+	}
+	for range 2 {
+		if w := notify(incoming, false); w.Code != 200 {
+			t.Fatal("payment callback failed", w.Code, w.Body.String())
+		}
+	}
+	incoming.Status = "failed"
+	if w := notify(incoming, false); w.Code != 200 {
+		t.Fatal("late callback failed")
+	}
+	var status string
+	var count int
+	if e := a.db.QueryRow("SELECT status FROM orders WHERE id=$1", id).Scan(&status); e != nil || status != "completed" {
+		t.Fatal("late failure reversed successful payment", e, status)
+	}
+	if e := a.db.QueryRow("SELECT status FROM dukpay_payments WHERE order_id=$1", id).Scan(&status); e != nil || status != "success" {
+		t.Fatal("provider status reversed", e, status)
+	}
+	if e := a.db.QueryRow("SELECT count(*) FROM payment_api_deliveries WHERE order_id=$1", id).Scan(&count); e != nil || count != 1 {
+		t.Fatal("callback queued incorrectly", e, count)
+	}
+}
