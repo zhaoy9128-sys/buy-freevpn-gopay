@@ -208,7 +208,7 @@ if (paymentLinks) {
       const url = new URL(current.dataset.checkoutBase, location.origin);
       url.searchParams.set('product', current.dataset.productSlug);
       url.searchParams.set('source', source.value);
-      url.searchParams.set('subscribe', subscribe);
+      if (subscribe === '1') url.searchParams.set('subscribe', '1');
       url.searchParams.set('payment_method', method);
       link.href = url.href;
       link.hidden = subscribe === '0' && current.dataset.oneTime !== 'true';

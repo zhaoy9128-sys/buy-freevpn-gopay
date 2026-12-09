@@ -53,6 +53,12 @@ var consoleCSS string
 //go:embed console.js
 var consoleJS string
 
+//go:embed controls.js
+var controlsJS string
+
+//go:embed controls.css
+var controlsCSS string
+
 type app struct {
 	db                                               *sql.DB
 	adminUser                                        string
@@ -148,6 +154,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.withStripe("active", (*app).health))
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
+	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.js", asset("application/javascript; charset=UTF-8", controlsJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.css", asset("text/css; charset=UTF-8", controlsCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v6.js", asset("application/javascript; charset=UTF-8", js))
@@ -159,6 +168,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)

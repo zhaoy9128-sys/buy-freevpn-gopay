@@ -14,7 +14,7 @@ test('billing summary preserves option labels and restores payment button on fai
   const message = { textContent: '' };
   const attributes = {};
   const button = { disabled: false, querySelector: () => label, setAttribute: (key, value) => { attributes[key] = value; }, removeAttribute: key => { delete attributes[key]; } };
-  const checkout = { action: '/api/payment', dataset: { currency: 'USD' }, querySelector: selector => selector === 'button' ? button : selector === '[data-message]' ? message : plan, addEventListener: (name, fn) => { handlers[name] = fn; } };
+  const checkout = { action: '/api/payment', dataset: { currency: 'USD' }, querySelector: selector => selector === 'button[type="submit"]'  ? button : selector === '[data-message]' ? message : plan, addEventListener: (name, fn) => { handlers[name] = fn; } };
   const document = { querySelector: selector => selector === '[data-checkout]' ? checkout : null, querySelectorAll: selector => ({'[data-price], [data-offer-price]': prices, '[data-regular-price]': regular, '[data-savings]': savings, '[data-discount-percent]': percents, '[data-discount-row], [data-discount-banner]': rows, '[data-summary-cycle]': cycles, '[data-renewal-cycle]': []}[selector] || []) };
   vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), { document, URLSearchParams, FormData: class { *[Symbol.iterator]() {} }, fetch: async () => ({ ok: false, text: async () => 'Please retry.' }) });
   assert.equal(option.textContent, 'USD 16.99 · Every 3 months');

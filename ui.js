@@ -24,7 +24,7 @@ if (checkout) {
   }
   checkout.addEventListener('submit', async event => {
     event.preventDefault();
-    const button = checkout.querySelector('button');
+    const button = checkout.querySelector('button[type="submit"]');
     if (button.disabled) return;
     const message = checkout.querySelector('[data-message]');
     button.disabled = true;
