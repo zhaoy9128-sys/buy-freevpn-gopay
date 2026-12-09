@@ -23,7 +23,7 @@ type paymentAPIClient struct {
 }
 type paymentAPIClientContext struct{}
 
-var apiClientRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{2,63}$`)
+var apiClientRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$`)
 var apiRequestRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 var apiAmountRE = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,2})?$`)
 

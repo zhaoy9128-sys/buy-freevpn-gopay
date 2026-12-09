@@ -50,7 +50,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	t.Helper()
 	ctx := context.Background()
 	secret := strings.Repeat("api-test-", 8)
-	for _, id := range []string{"api-test-a", "api-test-b"} {
+	for _, id := range []string{"api-test-a", "api-test-b", "website-shadowgo.org"} {
 		sealed, err := sealSetting(secret, "payment-api:"+id)
 		if err != nil {
 			t.Fatal(err)
@@ -70,6 +70,25 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		return w
 	}
 	body := `{"request_id":"external-order-001","product":"Any website product","product_code":"arbitrary-product","email":"api-buyer@example.com","amount":"3.47","currency":"USD","region":"RU"}`
+	// Website-style IDs are fixed tenant identities, including dots. They must
+	// pass authentication while still rejecting another tenant's credentials.
+	dotted := call("GET", "/api/v1/payments/0", "website-shadowgo.org", "", func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(paymentAPIClientContext{}).(paymentAPIClient).ID != "website-shadowgo.org" {
+			t.Fatal("dotted client ID resolved to another tenant")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if dotted.Code != http.StatusNoContent {
+		t.Fatalf("dotted client authentication: %d %s", dotted.Code, dotted.Body.String())
+	}
+	dottedWrong := httptest.NewRequest("GET", "/api/v1/payments/0", nil)
+	dottedWrong.Header.Set("X-Client-Id", "website-shadowgo.org")
+	dottedWrong.Header.Set("Authorization", "Bearer incorrect-token")
+	dottedRejected := httptest.NewRecorder()
+	a.paymentAPIAuth(func(http.ResponseWriter, *http.Request) { t.Fatal("incorrect dotted client token accepted") })(dottedRejected, dottedWrong)
+	if dottedRejected.Code != http.StatusUnauthorized {
+		t.Fatal("incorrect dotted client token was not rejected", dottedRejected.Code)
+	}
 	w := call("POST", "/api/v1/payments", "api-test-a", body, a.createPaymentAPI)
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())

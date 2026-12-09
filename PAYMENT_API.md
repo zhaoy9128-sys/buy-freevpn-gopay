@@ -6,13 +6,15 @@
 
 接口：`POST https://buy.freevpn.fyi/api/v1/payments`
 
-所有请求都用测试环境的 Stripe 配置，响应 `test_mode` 为 `true`，不会切换或使用正式 Stripe 收款。网站后端调用，不能从浏览器、App 或 URL 暴露 Token。
+所有订单使用测试环境，不会产生真实扣款。非俄区使用 Stripe 测试配置，俄区按支付站路由到 DukPay 测试通道；响应 `test_mode` 为 `true`。网站后端调用，不能从浏览器、App 或 URL 暴露 Token。
 
 ```http
-X-Client-Id: 后台创建的客户端ID
+X-Client-Id: website-shadowgo.org
 Authorization: Bearer 后台生成的Token
 Content-Type: application/json
 ```
+
+客户端 ID 和 Token 属于网站，固定不随购买用户变化；`website-shadowgo.org` 必须先在支付后台注册，不能仅修改请求头。不同用户每笔提交自己的 `request_id` 和 `email`。Token 仅在服务端保存，单独交付。
 
 ## 创建付款
 
@@ -24,8 +26,7 @@ Content-Type: application/json
   "email": "buyer@example.com",
   "amount": "8.99",
   "currency": "USD",
-  "region": "RU",
-  "client_ip": "203.0.113.10"
+  "region": "US"
 }
 ```
 
@@ -49,7 +50,7 @@ Content-Type: application/json
     "amount": "8.99",
     "currency": "USD",
     "payment_method": "auto",
-    "region": "RU",
+    "region": "US",
     "status": "pending",
     "paid": false,
     "test_mode": true,
@@ -68,6 +69,36 @@ Content-Type: application/json
 每笔新订单使用新的 `request_id`；创建超时重试必须沿用原值。可改用 `Idempotency-Key` 请求头。相同 ID 配不同邮箱、商品或金额会返回 HTTP 409。
 
 查询：`GET https://buy.freevpn.fyi/api/v1/payments/{id}`，带相同鉴权头。每个客户端只能读取自己的订单。付款成功后支付站会向后台配置的测试回调地址发送 `payment.completed` 通知；网站校验 Token、客户端 ID 和订单金额后按 `event_id` 去重，处理成功返回 HTTP 200：`{"success":true}`。失败通知会自动重试。也可查询订单确认状态。
+
+回调地址由官网后端提供一个已经部署的 HTTPS 接口，然后填入支付后台该客户端的“测试回调”字段；该地址不是 Stripe Webhook，也不是浏览器成功跳转页面。
+
+支付站以 POST JSON 通知，头部为 `Content-Type: application/json`、`X-Client-Id: website-shadowgo.org`、`Authorization: Bearer <该客户端相同 Token>`、`Idempotency-Key: <event_id>`。目前采用 HTTPS + Bearer Token 校验，不额外要求 HMAC/RSA 签名。网站校验凭证、核对本地订单的金额/币种/测试环境，按事件去重并持久化成功后才应答；重复通知返回相同成功结果。
+
+付款成功回调示例（其他订单字段可能一并返回）：
+
+```json
+{
+  "event": "payment.completed",
+  "event_id": "https://buy.freevpn.fyi/api-payment/10000100",
+  "success": true,
+  "data": {
+    "id": 10000100,
+    "request_id": "site-order-10001",
+    "product": "VIP Monthly",
+    "product_code": "vip-month",
+    "email": "buyer@example.com",
+    "amount": "8.99",
+    "currency": "USD",
+    "payment_method": "stripe",
+    "region": "US",
+    "status": "completed",
+    "paid": true,
+    "test_mode": true
+  }
+}
+```
+
+网站处理成功返回 HTTP 200 和 `{"success":true}`；处理失败返回非 2xx 状态，支付站最多尝试 10 次。仅创建订单成功或浏览器跳转都不能作为付款依据；测试订单只能更新测试业务数据。
 
 ## 状态码
 
