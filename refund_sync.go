@@ -73,12 +73,12 @@ func (a *app) syncNextRefund() bool {
 	var p refundNotification
 	var buyer order
 	err = a.db.QueryRowContext(ctx, `
-		SELECT o.id,coalesce(o.subscription_id,0),o.product_slug,o.stripe_payment,o.test_mode,o.source,o.email,o.device_id,
+		SELECT o.id,coalesce(o.subscription_id,0),o.product_slug,o.stripe_payment,o.test_mode,o.source,o.email,o.device_id,coalesce(o.api_client_id,''),
 		       r.stripe_refund,r.status,r.amount,upper(o.currency),r.version,r.updated_at
 		FROM order_refunds r JOIN orders o ON o.id=r.order_id
 		WHERE r.stripe_refund=$1 AND r.version=$2 AND NOT o.test_mode`, id, version).
 		Scan(&p.Order.ID, &p.Order.SubscriptionID, &p.Order.ProductKey, &p.Order.TransactionID, &p.Order.TestMode,
-			&buyer.Source, &buyer.Email, &buyer.Device,
+			&buyer.Source, &buyer.Email, &buyer.Device, &buyer.APIClient,
 			&p.Refund.ID, &p.Refund.Status, &p.Refund.Amount, &p.Refund.Currency, &p.Refund.Version, &p.Refund.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true
@@ -86,7 +86,12 @@ func (a *app) syncNextRefund() bool {
 	result := "中台已确认"
 	if err == nil {
 		p.setBuyer(buyer)
-		err = a.sendRefundNotification(ctx, p)
+		if buyer.APIClient != "" {
+			err = a.sendPaymentAPIRefund(ctx, p, buyer.APIClient)
+			result = "官网已确认退款状态"
+		} else {
+			err = a.sendRefundNotification(ctx, p)
+		}
 	}
 	status := "processed"
 	if err != nil {

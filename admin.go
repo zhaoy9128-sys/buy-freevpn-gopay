@@ -29,6 +29,7 @@ type deliveryRow struct {
 }
 
 type paymentLogRow struct {
+	APIClient                                    string
 	ID, Amount, SubscriptionID                   int64
 	CreatedAt                                    time.Time
 	PaidAt                                       sql.NullTime

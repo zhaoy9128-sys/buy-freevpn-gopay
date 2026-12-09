@@ -92,6 +92,8 @@ type order struct {
 	FirstDiscount                                                                       int
 	RecurringAmount                                                                     int64
 	LegacyKeyHash                                                                       string
+	APIClient                                                                           string
+	Region, ClientIP, DetectedRegion, RegionSource, APIRequestedMethod                  string
 	ID, ProductID, Amount, SubscriptionID                                               int64
 	Key, Slug, Name, Image, Currency, Source, Email, UserID, Device, Origin, ExternalID string
 	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
@@ -101,10 +103,10 @@ type order struct {
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements,coalesce(api_client_id,''),buyer_region,buyer_ip,detected_region,region_source,api_requested_method"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements, &o.APIClient, &o.Region, &o.ClientIP, &o.DetectedRegion, &o.RegionSource, &o.APIRequestedMethod)
 	return
 }
 
@@ -175,6 +177,12 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("test", (*app).createPaymentAPI)))
+	mux.HandleFunc("GET "+a.prefix+"/api/v1/payments/{id}", a.paymentAPIAuth(a.getPaymentAPI))
+	mux.HandleFunc("GET "+a.prefix+"/pay/{$}", a.withStripe("order", (*app).hostedAPIPayment))
+	mux.HandleFunc("POST "+a.prefix+"/api/payment-order", a.withStripe("start", (*app).startHostedAPIPayment))
+	mux.HandleFunc("POST "+a.prefix+"/admin/payment-client", a.admin(a.savePaymentAPIClient))
+	mux.HandleFunc("GET "+a.prefix+"/admin/payment-client/token", a.admin(a.paymentAPIClientToken))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment", a.withStripe("start", (*app).startPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/v3/application/woocommerce/subscription/cancel", a.withStripe("active", (*app).cancelSubscriptionAPI))
 	mux.HandleFunc("GET "+a.prefix+"/orders-success/{$}", a.withStripe("order", (*app).receipt))
@@ -198,6 +206,7 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/retry", a.admin(a.retrySubscriptionSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
+		go a.runPaymentAPIDeliveries()
 		go a.runNSPKChecks()
 		go a.runDeliveries()
 		go a.runCatalogSyncs()

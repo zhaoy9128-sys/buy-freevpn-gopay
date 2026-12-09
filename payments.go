@@ -244,6 +244,10 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	}
 	id := strconv.FormatInt(o.ID, 10)
 	cancelQuery := url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}}
+	cancelURL := a.base + a.prefix + "/checkout/?" + cancelQuery.Encode()
+	if o.APIClient != "" {
+		cancelURL = a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
+	}
 	if o.Period != "" {
 		cancelQuery.Set("subscribe", "1")
 		cancelQuery.Set("scheme_id", o.Scheme)
@@ -251,7 +255,7 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	v := url.Values{
 		"mode":                                   {"payment"},
 		"success_url":                            {a.base + a.prefix + "/stripe/return?key=" + o.Key + "&session_id={CHECKOUT_SESSION_ID}"},
-		"cancel_url":                             {a.base + a.prefix + "/checkout/?" + cancelQuery.Encode()},
+		"cancel_url":                             {cancelURL},
 		"client_reference_id":                    {id},
 		"metadata[gopay_order]":                  {id},
 		"line_items[0][quantity]":                {"1"},

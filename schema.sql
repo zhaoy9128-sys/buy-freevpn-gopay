@@ -214,3 +214,30 @@ CREATE TABLE IF NOT EXISTS nspk_payments (
 );
 CREATE INDEX IF NOT EXISTS nspk_payments_pending ON nspk_payments(next_check) WHERE state IN ('init','pending');
 ALTER TABLE nspk_payments ADD COLUMN IF NOT EXISTS processing_url text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS payment_api_clients (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    token_hash text NOT NULL,
+    token_encrypted bytea NOT NULL,
+    callback text NOT NULL DEFAULT '',
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS api_client_id text REFERENCES payment_api_clients(id);
+CREATE UNIQUE INDEX IF NOT EXISTS orders_api_request ON orders(api_client_id,external_checkout_id,test_mode) WHERE api_client_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS payment_api_deliveries (
+    order_id bigint PRIMARY KEY REFERENCES orders(id),
+    status text NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    last_result text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS payment_api_deliveries_next ON payment_api_deliveries(next_at) WHERE status IN ('queued','sending');
+
+ALTER TABLE payment_api_clients ADD COLUMN IF NOT EXISTS test_callback text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_region text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_ip text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS detected_region text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS region_source text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS api_requested_method text NOT NULL DEFAULT 'auto';

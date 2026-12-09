@@ -1,0 +1,437 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type paymentAPIClient struct {
+	ID, Name, Callback, TestCallback string
+	Active                           bool
+}
+type paymentAPIClientContext struct{}
+
+var apiClientRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{2,63}$`)
+var apiRequestRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+var apiAmountRE = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,2})?$`)
+
+func apiError(w http.ResponseWriter, status int, code, message string) {
+	respond(w, status, map[string]any{"success": false, "error": map[string]string{"code": code, "message": message}})
+}
+func parseAPIAmount(raw string) (int64, error) {
+	if !apiAmountRE.MatchString(raw) {
+		return 0, errors.New("amount must be a positive decimal with at most two fractional digits")
+	}
+	parts := strings.SplitN(raw, ".", 2)
+	whole, _ := strconv.ParseInt(parts[0], 10, 64)
+	cents := whole * 100
+	if len(parts) == 2 {
+		fractional := parts[1]
+		if len(fractional) == 1 {
+			fractional += "0"
+		}
+		n, _ := strconv.ParseInt(fractional, 10, 64)
+		cents += n
+	}
+	if cents <= 0 || cents > 99999999 {
+		return 0, errors.New("amount must be between 0.01 and 999999.99")
+	}
+	return cents, nil
+}
+func apiMoney(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
+
+func (a *app) paymentAPIAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Client-Id")
+		auth := r.Header.Get("Authorization")
+		if !apiClientRE.MatchString(id) || !strings.HasPrefix(auth, "Bearer ") || len(auth) > 512 {
+			apiError(w, 401, "unauthorized", "Invalid client credentials")
+			return
+		}
+		var c paymentAPIClient
+		var expected string
+		err := a.db.QueryRowContext(r.Context(), "SELECT id,name,callback,active,token_hash FROM payment_api_clients WHERE id=$1", id).Scan(&c.ID, &c.Name, &c.Callback, &c.Active, &expected)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			apiError(w, 503, "storage_unavailable", "Payment service unavailable")
+			return
+		}
+		actual := hashToken(strings.TrimPrefix(auth, "Bearer "))
+		if err != nil || !c.Active || subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) != 1 {
+			apiError(w, 401, "unauthorized", "Invalid client credentials")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), paymentAPIClientContext{}, c)))
+	}
+}
+
+type paymentAPIRequest struct {
+	RequestID   string      `json:"request_id"`
+	Product     string      `json:"product"`
+	ProductCode string      `json:"product_code"`
+	Email       string      `json:"email"`
+	Amount      json.Number `json:"amount"`
+	Currency    string      `json:"currency"`
+	Method      string      `json:"payment_method"`
+	Region      string      `json:"region"`
+	ClientIP    string      `json:"client_ip"`
+}
+
+func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
+	c := r.Context().Value(paymentAPIClientContext{}).(paymentAPIClient)
+	var body paymentAPIRequest
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	d.DisallowUnknownFields()
+	if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF {
+		apiError(w, 400, "invalid_json", "Invalid JSON request")
+		return
+	}
+	if body.RequestID == "" {
+		body.RequestID = r.Header.Get("Idempotency-Key")
+	}
+	if header := r.Header.Get("Idempotency-Key"); header != "" && header != body.RequestID {
+		apiError(w, 400, "invalid_request_id", "Request IDs must match")
+		return
+	}
+	body.Product = strings.TrimSpace(body.Product)
+	body.Email = cleanEmail(body.Email)
+	body.Currency = strings.ToLower(body.Currency)
+	if body.Currency == "" {
+		body.Currency = "usd"
+	}
+	// Provider selection is automatic from the hosted buyer IP; website clients
+	// cannot force the Russian order onto Stripe or a non-Russian order to Dukpay.
+	body.Method = "auto"
+	regionInput, ipInput := strings.TrimSpace(body.Region), strings.TrimSpace(body.ClientIP)
+	body.Region = paymentRegion(regionInput)
+	body.ClientIP = publicPaymentIP(ipInput)
+	amount, err := parseAPIAmount(body.Amount.String())
+	if body.Product == "" {
+		body.Product = "Website purchase"
+	}
+	if body.ProductCode == "" {
+		body.ProductCode = "external-" + c.ID
+	}
+	if err != nil || (regionInput != "" && body.Region == "") || (ipInput != "" && body.ClientIP == "") || !apiRequestRE.MatchString(body.RequestID) || len(body.Product) > 255 || body.Email == "" || !apiRequestRE.MatchString(body.ProductCode) || (!currencyRE.MatchString(body.Currency) && body.Currency != "rub") {
+		apiError(w, 400, "invalid_payment", "Provide request_id, email, positive amount, currency and a valid region or client_ip")
+		return
+	}
+	if !a.ready() {
+		apiError(w, 503, "not_configured", "Payment provider unavailable")
+		return
+	}
+	_, err = a.db.ExecContext(r.Context(), `INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,external_checkout_id,test_mode,payment_method,api_client_id,buyer_region,buyer_ip,api_requested_method)
+		VALUES($1,$2,$3,$4,$5,'web',$6,$7,$8,'',$9,$10,$11,$12) ON CONFLICT(api_client_id,external_checkout_id,test_mode) WHERE api_client_id IS NOT NULL DO NOTHING`, token(), body.ProductCode, body.Product, amount, body.Currency, body.Email, body.RequestID, a.isSandbox(), c.ID, body.Region, body.ClientIP, body.Method)
+	if err != nil {
+		apiError(w, 503, "storage_unavailable", "Unable to reserve payment")
+		return
+	}
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE api_client_id=$1 AND external_checkout_id=$2 AND test_mode=$3", c.ID, body.RequestID, a.isSandbox()))
+	if err != nil {
+		apiError(w, 503, "storage_unavailable", "Unable to load payment")
+		return
+	}
+	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region {
+		apiError(w, 409, "idempotency_conflict", "This request_id already uses different payment details")
+		return
+	}
+	if o.Status == "completed" {
+		respond(w, 200, a.paymentAPIResponse(o, a.receiptURL(o.Key)))
+		return
+	}
+	if o.Status != "pending" {
+		apiError(w, 409, "payment_closed", "This payment is closed; use a new request_id for a new purchase")
+		return
+	}
+	link := a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
+	response := a.paymentAPIResponse(o, link)
+	response["data"].(map[string]any)["payment_method"] = "auto"
+	response["data"].(map[string]any)["region"] = o.Region
+	respond(w, 200, response)
+}
+
+func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if !keyRE.MatchString(key) {
+		http.NotFound(w, r)
+		return
+	}
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND api_client_id IS NOT NULL AND NOT legacy", key))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	clientIP := paymentClientIP(r)
+	region := lookupPaymentRegion(r.Context(), clientIP)
+	source := "ip"
+	if region == "" {
+		region = o.Region
+		source = "website"
+		if region == "" {
+			source = "unknown"
+		}
+	}
+	if ip := clientIP; ip != "" {
+		o.ClientIP = ip
+	}
+	o.DetectedRegion, o.RegionSource = region, source
+	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET buyer_ip=$2,detected_region=$3,region_source=$4,buyer_region=CASE WHEN $3<>'' THEN $3 ELSE buyer_region END WHERE id=$1", o.ID, clientIP, region, source); err != nil {
+		http.Error(w, "Payment unavailable", 503)
+		return
+	}
+	method := "stripe"
+	providerName := "Stripe test checkout"
+	if region == "RU" {
+		method = "dukpay"
+		providerName = "Dukpay test checkout"
+	}
+	// Route is server-selected. Browser fields cannot switch regions or providers.
+	choices := a.apiPaymentMethods(o, region)
+	ready := method == "stripe" && a.ready()
+	if method == "dukpay" {
+		ready = a.dukpayReady(true)
+	}
+	a.page(w, "api_checkout", map[string]any{"Order": o, "Key": key, "Region": region, "RegionSource": source, "Method": method, "ProviderName": providerName, "Ready": ready, "Choices": choices, "Sandbox": true})
+}
+
+func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != a.base {
+		http.Error(w, "Invalid request origin", 403)
+		return
+	}
+	if !boundedForm(w, r) {
+		return
+	}
+	key := r.PostForm.Get("key")
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE checkout_key=$1 AND api_client_id IS NOT NULL AND NOT legacy AND status='pending'", key))
+	if err != nil {
+		http.Error(w, "Payment unavailable", 404)
+		return
+	}
+	ip := paymentClientIP(r)
+	region := lookupPaymentRegion(r.Context(), ip)
+	source := "ip"
+	if region == "" {
+		region = o.Region
+		source = "website"
+	}
+	method := "stripe"
+	if region == "RU" {
+		method = "dukpay"
+	}
+	if method == "dukpay" {
+		http.Error(w, "Dukpay V2 test credentials require the merchant RSA private key and Dukpay platform RSA public key in addition to SecretId", 503)
+		return
+	}
+	if !a.ready() {
+		http.Error(w, "Stripe test payments are not configured", 503)
+		return
+	}
+	var claimed int64
+	err = a.db.QueryRowContext(r.Context(), "UPDATE orders SET payment_method='stripe',buyer_ip=$2,detected_region=$3,region_source=$4 WHERE id=$1 AND status='pending' AND (payment_method IN ('','stripe')) RETURNING id", o.ID, ip, region, source).Scan(&claimed)
+	if err != nil {
+		http.Error(w, "Payment already initialized; reopen checkout", 409)
+		return
+	}
+	o.Method = "stripe"
+	s, err := a.checkoutSession(r.Context(), o)
+	if err != nil {
+		http.Error(w, "Unable to initialize Stripe test checkout", 502)
+		return
+	}
+	respond(w, 200, map[string]string{"url": s.URL})
+}
+
+func (a *app) paymentAPIResponse(o order, link string) map[string]any {
+	paidAt := ""
+	if o.PaidAt.Valid {
+		paidAt = o.PaidAt.Time.UTC().Format(time.RFC3339)
+	}
+	method := o.Method
+	if method == "" {
+		method = "auto"
+	}
+	return map[string]any{"success": true, "data": map[string]any{"id": o.ID, "request_id": o.ExternalID, "product": o.Name, "product_code": o.Slug, "email": o.Email, "amount": apiMoney(o.Amount), "currency": strings.ToUpper(o.Currency), "payment_method": method, "region": o.DetectedRegion, "status": o.Status, "paid": o.Status == "completed", "test_mode": o.TestMode, "payment_url": link, "receipt_url": a.receiptURL(o.Key), "transaction_id": o.Payment, "paid_at": paidAt}}
+}
+
+func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {
+	c := r.Context().Value(paymentAPIClientContext{}).(paymentAPIClient)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		apiError(w, 404, "not_found", "Payment not found")
+		return
+	}
+	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE id=$1 AND api_client_id=$2 AND NOT legacy AND ($3 OR test_mode)", id, c.ID, a.prefix == ""))
+	if errors.Is(err, sql.ErrNoRows) {
+		apiError(w, 404, "not_found", "Payment not found")
+		return
+	}
+	if err != nil {
+		apiError(w, 503, "storage_unavailable", "Unable to load payment")
+		return
+	}
+	link := ""
+	if o.Status == "completed" {
+		link = a.receiptURL(o.Key)
+	} else if o.Status == "pending" {
+		link = a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
+	}
+	respond(w, 200, a.paymentAPIResponse(o, link))
+}
+
+func (a *app) loadPaymentAPIClients(ctx context.Context) ([]paymentAPIClient, error) {
+	rows, err := a.db.QueryContext(ctx, "SELECT id,name,callback,test_callback,active FROM payment_api_clients ORDER BY created_at DESC LIMIT 100")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	clients := []paymentAPIClient{}
+	for rows.Next() {
+		var c paymentAPIClient
+		if err = rows.Scan(&c.ID, &c.Name, &c.Callback, &c.TestCallback, &c.Active); err != nil {
+			return nil, err
+		}
+		clients = append(clients, c)
+	}
+	return clients, rows.Err()
+}
+func (a *app) savePaymentAPIClient(w http.ResponseWriter, r *http.Request) {
+	if !boundedForm(w, r) {
+		return
+	}
+	testCallback := strings.TrimSpace(r.PostForm.Get("test_callback"))
+	id, name, callback := r.PostForm.Get("id"), strings.TrimSpace(r.PostForm.Get("name")), strings.TrimSpace(r.PostForm.Get("callback"))
+	if (testCallback != "" && (!callbackURLValid(testCallback) || len(testCallback) > 2048)) || !apiClientRE.MatchString(id) || name == "" || len(name) > 80 || (callback != "" && (!callbackURLValid(callback) || len(callback) > 2048)) {
+		http.Error(w, "请填写有效的客户端 ID、名称和 HTTPS 回调地址。", 400)
+		return
+	}
+	secret := token() + token()
+	sealed, err := sealSetting(secret, "payment-api:"+id)
+	if err != nil {
+		http.Error(w, "无法配置接口密钥。", 503)
+		return
+	}
+	_, err = a.db.ExecContext(r.Context(), `INSERT INTO payment_api_clients(id,name,callback,active,token_hash,token_encrypted,test_callback) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,callback=EXCLUDED.callback,test_callback=EXCLUDED.test_callback,active=EXCLUDED.active`, id, name, callback, r.PostForm.Get("active") == "1", hashToken(secret), sealed, testCallback)
+	if err != nil {
+		http.Error(w, "保存失败。", 503)
+		return
+	}
+	http.Redirect(w, r, a.prefix+"/admin/?view=payments&saved=1", 303)
+}
+func (a *app) paymentAPIClientToken(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	var encrypted []byte
+	if a.db.QueryRowContext(r.Context(), "SELECT token_encrypted FROM payment_api_clients WHERE id=$1", id).Scan(&encrypted) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	secret, err := openSetting(encrypted, "payment-api:"+id)
+	if err != nil {
+		http.Error(w, "无法读取密钥。", 503)
+		return
+	}
+	respond(w, 200, map[string]string{"client_id": id, "token": secret, "note": "Only configure this token on your website backend. Do not put it in frontend code or URLs."})
+}
+
+func (a *app) runPaymentAPIDeliveries() {
+	if a.prefix != "" {
+		return
+	}
+	for {
+		if !a.deliverPaymentAPI() {
+			time.Sleep(time.Second)
+		}
+	}
+}
+func (a *app) deliverPaymentAPI() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var id int64
+	var attempt int
+	err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT order_id FROM payment_api_deliveries WHERE status IN ('queued','sending') AND next_at<=now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE payment_api_deliveries d SET status='sending',attempts=attempts+1,next_at=now()+interval '45 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.order_id,d.attempts`).Scan(&id, &attempt)
+	if err != nil {
+		return false
+	}
+	err = a.sendPaymentAPI(ctx, id)
+	status, result := "processed", "website confirmed payment"
+	if err != nil {
+		status, result = "queued", err.Error()
+		if attempt >= 10 {
+			status = "failed"
+		}
+	}
+	save, done := context.WithTimeout(context.Background(), 3*time.Second)
+	defer done()
+	delay := 5 * (int64(1) << min(attempt, 9))
+	a.db.ExecContext(save, "UPDATE payment_api_deliveries SET status=$3,last_result=$4,next_at=now()+make_interval(secs => $5) WHERE order_id=$1 AND attempts=$2", id, attempt, status, result, float64(delay))
+	return true
+}
+func (a *app) sendPaymentAPI(ctx context.Context, id int64) error {
+	o, err := scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND status='completed' AND api_client_id IS NOT NULL", id))
+	if err != nil {
+		return errors.New("payment record unavailable")
+	}
+	body := a.paymentAPIResponse(o, "")
+	body["event"] = "payment.completed"
+	body["event_id"] = a.base + "/api-payment/" + strconv.FormatInt(o.ID, 10)
+	return a.sendPaymentAPIEvent(ctx, o, body, a.base+"/api-payment/"+strconv.FormatInt(o.ID, 10))
+}
+
+func (a *app) sendPaymentAPIEvent(ctx context.Context, o order, body map[string]any, eventID string) error {
+	var callback string
+	var encrypted []byte
+	err := a.db.QueryRowContext(ctx, "SELECT CASE WHEN $2 THEN test_callback ELSE callback END,token_encrypted FROM payment_api_clients WHERE id=$1", o.APIClient, o.TestMode).Scan(&callback, &encrypted)
+	if err != nil || callback == "" {
+		return errors.New("website callback not configured")
+	}
+	secret, err := openSetting(encrypted, "payment-api:"+o.APIClient)
+	if err != nil {
+		return errors.New("website credentials unavailable")
+	}
+	raw, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, "POST", callback, bytes.NewReader(raw))
+	if err != nil {
+		return errors.New("invalid website callback")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Client-Id", o.APIClient)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Idempotency-Key", eventID)
+	resp, err := publicCallbackClient.Do(req)
+	if err != nil {
+		return errors.New("website notification network error")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("website notification HTTP %d", resp.StatusCode)
+	}
+	var ack struct{ Success bool }
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ack) != nil || !ack.Success {
+		return errors.New("website did not acknowledge payment")
+	}
+	return nil
+}
+
+func (a *app) sendPaymentAPIRefund(ctx context.Context, p refundNotification, clientID string) error {
+	o, err := scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND api_client_id=$2", p.Order.ID, clientID))
+	if err != nil {
+		return errors.New("API payment unavailable")
+	}
+	body := a.paymentAPIResponse(o, "")
+	eventID := a.base + "/api-refund/" + p.Refund.ID + "/" + strconv.FormatInt(p.Refund.Version, 10)
+	body["event"] = "payment.refund.updated"
+	body["event_id"] = eventID
+	body["refund"] = map[string]any{"id": p.Refund.ID, "status": p.Refund.Status, "amount": apiMoney(p.Refund.Amount), "currency": p.Refund.Currency}
+	return a.sendPaymentAPIEvent(ctx, o, body, eventID)
+}
