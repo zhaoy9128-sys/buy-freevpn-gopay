@@ -222,6 +222,7 @@ if (paymentLinks) {
       selected = null;
       paymentLinks.querySelector('[data-links-product]').textContent = button.dataset.productName;
       source.value = 'web';
+      source.dispatchEvent(new Event('change', {bubbles: true}));
       status.textContent = '点击付款方式打开；也可选中后复制对应链接。';
       updatePaymentLinks();
       paymentLinks.showModal();
