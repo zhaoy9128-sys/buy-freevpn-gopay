@@ -375,6 +375,14 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Select a payment method available for this amount", 400)
 			return
 		}
+		var phone string
+		if channel == "DCB" {
+			phone = dukPayMobileNumber(r.PostForm.Get("dukpay_phone"))
+			if phone == "" {
+				http.Error(w, "Enter a Russian mobile number for carrier billing", 400)
+				return
+			}
+		}
 		if o.ClientIP != "" {
 			ip = o.ClientIP
 		}
@@ -396,7 +404,8 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Payment already initialized; reopen checkout", 409)
 			return
 		}
-		link, err := a.openDukPay(r.Context(), o, ip, channel, cfg)
+		properties := dukPayProperties(channel, ip, o.Name, r.UserAgent(), phone)
+		link, err := a.openDukPay(r.Context(), o, channel, properties, cfg)
 		if errors.Is(err, errDukPayChannelLocked) {
 			http.Error(w, "A payment method is already set for this order. Reopen this checkout to continue.", 409)
 			return

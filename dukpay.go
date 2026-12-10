@@ -405,7 +405,43 @@ func (c dukPayChannel) allows(o order) bool {
 
 var errDukPayChannelLocked = errors.New("DukPay channel already selected")
 
-func (a *app) openDukPay(ctx context.Context, o order, ip, channel string, cfg dukPayConfig) (string, error) {
+func dukPayMobileNumber(raw string) string {
+	digits := strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(strings.TrimSpace(raw))
+	digits = strings.TrimPrefix(digits, "+")
+	if len(digits) == 11 && (digits[0] == '7' || digits[0] == '8') {
+		digits = digits[1:]
+	}
+	if len(digits) != 10 || digits[0] != '9' {
+		return ""
+	}
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return ""
+		}
+	}
+	return "+7" + digits
+}
+
+func dukPayProperties(channel, ip, description, userAgent, phone string) map[string]string {
+	properties := map[string]string{"clientIp": ip, "device": "pc", "description": description}
+	switch channel {
+	case "TINKOFF_PAY":
+		agent := strings.ToLower(userAgent)
+		switch {
+		case strings.Contains(agent, "android"):
+			properties["device"], properties["os"] = "mobile", "Android"
+		case strings.Contains(agent, "iphone"), strings.Contains(agent, "ipad"), strings.Contains(agent, "ipod"):
+			properties["device"], properties["os"] = "mobile", "iOS"
+		default:
+			properties["os"] = "Windows"
+		}
+	case "DCB":
+		properties["phone"] = phone
+	}
+	return properties
+}
+
+func (a *app) openDukPay(ctx context.Context, o order, channel string, properties map[string]string, cfg dukPayConfig) (string, error) {
 	if !o.TestMode || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
 		return "", errors.New("DukPay requires a USD/RUB test API order")
 	}
@@ -436,7 +472,7 @@ func (a *app) openDukPay(ctx context.Context, o order, ip, channel string, cfg d
 	defer func() {
 		a.db.ExecContext(context.Background(), "UPDATE dukpay_payments SET status='unknown',next_check=now()+interval '15 seconds' WHERE order_id=$1 AND status='creating'", o.ID)
 	}()
-	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.base + a.prefix + "/dukpay/webhook", "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": map[string]string{"clientIp": ip, "device": "pc", "description": o.Name}}
+	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.base + a.prefix + "/dukpay/webhook", "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": properties}
 	response, _, _, err := a.dukPayCall(ctx, cfg, "orderCreateV2", plain)
 	if err != nil {
 		a.db.ExecContext(ctx, "UPDATE dukpay_payments SET status='unknown',last_result=$2,next_check=now()+interval '15 seconds',updated_at=now() WHERE order_id=$1 AND status='creating'", o.ID, err.Error())
@@ -616,7 +652,7 @@ func (a *app) runDukPayChecks() {
 		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('creating','init','unknown') AND d.next_check<=now() AND o.status='pending' AND o.test_mode ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no`).Scan(&business)
 		if err == nil {
 			if e := a.confirmDukPay(ctx, business); e != nil {
-				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result='DukPay status query failed',next_check=now()+interval '60 seconds' WHERE business_no=$1", business)
+				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result=CASE WHEN last_result='' THEN 'DukPay status query failed' ELSE last_result END,next_check=now()+interval '60 seconds' WHERE business_no=$1", business)
 			}
 		}
 		cancel()

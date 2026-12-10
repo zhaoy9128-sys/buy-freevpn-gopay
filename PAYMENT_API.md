@@ -20,7 +20,7 @@ Content-Type: application/json
 
 在支付后台打开「接口管理 → 新建客户端」，将对方域名（例如 `example.com`）填入 `X-Client-Id`，显示名称可自行填写。创建后点击「查看凭据 → 复制请求头」，将该网站的两行请求头交给对方后端。
 
-创建订单后，网站把用户导航到 `data.payment_url`。DukPay 选择页显示 SBP、SberPay、Tinkoff Pay、YooMoney、DCB 和银行卡。RUB 订单按各方式的金额限制禁用超限选项。收银台是否可用由 DukPay 沙盒商户的渠道配置决定。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
+创建订单后，网站把用户导航到 `data.payment_url`。DukPay 选择页显示 SBP、SberPay、Tinkoff Pay、YooMoney、DCB 和银行卡。RUB 订单按各方式的金额限制禁用超限选项。DCB 需在支付页填写俄罗斯手机号。收银台是否可用由 DukPay 沙盒商户的渠道配置决定。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
 
 ### 多个网站共用一个回调地址
 

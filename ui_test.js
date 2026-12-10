@@ -14,7 +14,7 @@ test('billing summary preserves option labels and restores payment button on fai
   const message = { textContent: '' };
   const attributes = {};
   const button = { disabled: false, querySelector: () => label, setAttribute: (key, value) => { attributes[key] = value; }, removeAttribute: key => { delete attributes[key]; } };
-  const checkout = { action: '/api/payment', dataset: { currency: 'USD' }, querySelector: selector => selector === 'button[type="submit"]'  ? button : selector === '[data-message]' ? message : plan, addEventListener: (name, fn) => { handlers[name] = fn; } };
+  const checkout = { action: '/api/payment', dataset: { currency: 'USD' }, querySelector: selector => selector === 'button[type="submit"]'  ? button : selector === '[data-message]' ? message : selector === '[name="scheme_id"]' ? plan : null, addEventListener: (name, fn) => { handlers[name] = fn; } };
   const document = { querySelector: selector => selector === '[data-checkout]' ? checkout : null, querySelectorAll: selector => ({'[data-price], [data-offer-price]': prices, '[data-regular-price]': regular, '[data-savings]': savings, '[data-discount-percent]': percents, '[data-discount-row], [data-discount-banner]': rows, '[data-summary-cycle]': cycles, '[data-renewal-cycle]': []}[selector] || []) };
   vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), { document, URLSearchParams, FormData: class { *[Symbol.iterator]() {} }, fetch: async () => ({ ok: false, text: async () => 'Please retry.' }) });
   assert.equal(option.textContent, 'USD 16.99 · Every 3 months');
@@ -51,4 +51,33 @@ test('only a completed web receipt notifies its opener using the configured orig
   assert.deepEqual(calls, [{ type: 'goxvpn_payment_completed', email: 'buyer@example.com', origin: 'https://xxvpn.co' }]);
   run(null, { postMessage: () => assert.fail('non-completed receipt must not notify') });
   run(receipt, null);
+});
+
+test('DukPay asks for a mobile number only for carrier billing', () => {
+  const phone = {};
+  const carrierFields = { querySelector: () => phone };
+  const handles = {};
+  let selected;
+  const checkout = {
+    querySelector: selector => {
+      if (selector === '[data-dukpay-phone]') return carrierFields;
+      if (selector === '[name="dukpay_channel"]:checked') return selected;
+      return null;
+    },
+    addEventListener: (event, handler) => { handles[event] = handler; },
+  };
+  const document = { querySelector: selector => selector === '[data-checkout]' ? checkout : null };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), { document });
+  assert.equal(carrierFields.hidden, true);
+  assert.equal(phone.disabled, true);
+  selected = { value: 'DCB' };
+  handles.change();
+  assert.equal(carrierFields.hidden, false);
+  assert.equal(phone.disabled, false);
+  assert.equal(phone.required, true);
+  selected = { value: 'SBP' };
+  handles.change();
+  assert.equal(carrierFields.hidden, true);
+  assert.equal(phone.disabled, true);
+  assert.equal(phone.required, false);
 });

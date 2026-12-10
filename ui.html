@@ -1,4 +1,4 @@
-{{define "head"}}{{$shadow := false}}{{with .Product}}{{$shadow = isShadowGo .Slug .Name}}{{else}}{{with .Order}}{{$shadow = isShadowGo .Slug .Name}}{{end}}{{end}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{{if $shadow}}#10121d{{else}}#eaf8f3{{end}}"><title>Secure checkout · {{if $shadow}}ShadowGoVPN{{else}}Buy VPN{{end}}</title><link rel="stylesheet" href="{{.Prefix}}/assets/ui-v6.css">{{if $shadow}}<link rel="stylesheet" href="{{.Prefix}}/assets/shadowgo-checkout.css">{{end}}<script defer src="{{.Prefix}}/assets/ui-v7.js"></script><link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>{{end}}
+{{define "head"}}{{$shadow := false}}{{with .Product}}{{$shadow = isShadowGo .Slug .Name}}{{else}}{{with .Order}}{{$shadow = isShadowGo .Slug .Name}}{{end}}{{end}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{{if $shadow}}#10121d{{else}}#eaf8f3{{end}}"><title>Secure checkout · {{if $shadow}}ShadowGoVPN{{else}}Buy VPN{{end}}</title><link rel="stylesheet" href="{{.Prefix}}/assets/ui-v6.css">{{if $shadow}}<link rel="stylesheet" href="{{.Prefix}}/assets/shadowgo-checkout.css">{{end}}<script defer src="{{.Prefix}}/assets/ui-v8.js"></script><link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>{{end}}
 {{define "lock"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>{{end}}
 {{define "check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 12 4 4 8-8" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}
 {{define "shield"}}<div class="shield-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><svg viewBox="0 0 200 220" fill="none"><path class="shield-outer" d="M100 12c28 21 54 28 77 32v63c0 43-27 75-77 101-50-26-77-58-77-101V44c23-4 49-11 77-32Z"/><path class="shield-inner" d="M100 29c24 16 44 22 61 26v52c0 34-20 60-61 84-41-24-61-50-61-84V55c17-4 37-10 61-26Z"/><rect x="69" y="93" width="62" height="53" rx="13" class="shield-lock"/><path d="M81 94V78a19 19 0 0 1 38 0v16" class="shield-handle"/><circle cx="100" cy="116" r="6" fill="#0c6665"/><path d="M100 120v10" stroke="#0c6665" stroke-width="6" stroke-linecap="round"/></svg></div>{{end}}
@@ -35,6 +35,10 @@
                 </label>
               {{end}}
             </fieldset>
+            <div data-dukpay-phone hidden>
+              <label for="dukpay-phone">Russian mobile number</label>
+              <input id="dukpay-phone" type="tel" name="dukpay_phone" autocomplete="tel" placeholder="+7 (9xx) xxx-xx-xx" maxlength="24" disabled>
+            </div>
             {{if .ChannelLocked}}
               <p class="sandbox-note">A payment method has already been selected for this order.</p>
             {{end}}
