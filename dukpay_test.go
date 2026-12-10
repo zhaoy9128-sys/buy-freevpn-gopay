@@ -259,7 +259,7 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		if json.Unmarshal(plain, &orderRequest) != nil || orderRequest.Currency != "RUB" || orderRequest.OrderAmount != "100.00" || orderRequest.PaymentMethod != "SBP" {
 			t.Fatalf("unexpected DukPay order request: %s", plain)
 		}
-		providerResponse := []byte(`{"orderNo":"provider-api-direct","businessNo":"` + orderRequest.BusinessNo + `","currency":"RUB","orderAmount":"100.00","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/checkout/api-direct"}}`)
+		providerResponse := []byte(`{"orderNo":"mock-` + orderRequest.BusinessNo + `","businessNo":"` + orderRequest.BusinessNo + `","currency":"RUB","orderAmount":"100.00","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/checkout/api-direct"}}`)
 		_, encrypted, err := a.dukPayEncrypt(reverse, requestKey, "orderCreateV2", providerResponse)
 		if err != nil {
 			t.Fatal(err)
@@ -353,6 +353,23 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), providerURL) {
 			t.Fatalf("existing direct checkout stopped working: %d %s", result.Code, result.Body.String())
 		}
+	}
+	directBody := strings.Replace(body, "dukpay-direct-api-order", "dukpay-sbp-direct-qa", 1)
+	callDirect := func(channel string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/payments/dukpay/"+channel, strings.NewReader(directBody))
+		req.SetPathValue("channel", channel)
+		req = req.WithContext(context.WithValue(req.Context(), paymentAPIClientContext{}, paymentAPIClient{ID: "api-test-a"}))
+		w := httptest.NewRecorder()
+		createPaymentAPIForProvider("dukpay")(a, w, req)
+		return w
+	}
+	for range 2 {
+		if w := callDirect("sbp"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"payment_url":"`+providerURL+`"`) || providerCalls != 2 {
+			t.Fatalf("DukPay direct route did not reuse its provider checkout: %d, calls=%d, %s", w.Code, providerCalls, w.Body.String())
+		}
+	}
+	if w := callDirect("yoomoney"); w.Code != http.StatusConflict || providerCalls != 2 {
+		t.Fatalf("DukPay direct route reused a request ID for a new channel: %d", w.Code)
 	}
 }
 

@@ -68,15 +68,17 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				}
 				response = `{"subscriptionId":"duk-sandbox-subscription","authUrl":"https://pay.dukpay.test/subscribe"}`
 			case "subscriptionCancel":
-				response = `"ok"`
+				raw = []byte(`{"code":"0"}`)
 			default:
 				t.Fatal("unexpected DukPay test request", api)
 			}
-			_, encrypted, e := a.dukPayEncrypt(reverse, key, api, []byte(response))
-			if e != nil {
-				t.Fatal(e)
+			if raw == nil {
+				_, encrypted, e := a.dukPayEncrypt(reverse, key, api, []byte(response))
+				if e != nil {
+					t.Fatal(e)
+				}
+				raw, _ = json.Marshal(map[string]any{"code": 0, "data": json.RawMessage(encrypted)})
 			}
-			raw, _ = json.Marshal(map[string]any{"code": 0, "data": json.RawMessage(encrypted)})
 			h.Set("X-DUKPAY-RESP-SIGN", dukPayTestSign(t, platform, cfg.SecretID, key, stamp, api, raw))
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(bytes.NewReader(raw))}, nil

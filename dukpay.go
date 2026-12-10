@@ -365,15 +365,23 @@ func (a *app) dukPayCall(ctx context.Context, cfg dukPayConfig, api string, plai
 		}
 		return nil, requestKey, timestamp, fmt.Errorf("DukPay response signature verification failed (HTTP %d, signature present=%t, response code=%s, message=%q)", resp.StatusCode, resp.Header.Get("X-DUKPAY-RESP-SIGN") != "", safe.Code.String(), message)
 	}
-	var envelope struct {
-		Code    int            `json:"code"`
-		Message string         `json:"message"`
-		Data    dukPayEnvelope `json:"data"`
+	var result struct {
+		Code json.Number     `json:"code"`
+		Data json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil || envelope.Code != 0 {
+	if json.Unmarshal(raw, &result) != nil || result.Code.String() != "0" {
 		return nil, requestKey, timestamp, errors.New("DukPay rejected the test order")
 	}
-	plainResp, err := dukPayDecrypt(cfg, requestKey, api, envelope.Data)
+	// The cancellation response may omit data. The signature still covers
+	// the complete successful response, including its result code.
+	if api == "subscriptionCancel" && (len(result.Data) == 0 || string(result.Data) == "null" || string(result.Data) == `""`) {
+		return nil, requestKey, timestamp, nil
+	}
+	var envelope dukPayEnvelope
+	if json.Unmarshal(result.Data, &envelope) != nil {
+		return nil, requestKey, timestamp, errors.New("invalid DukPay response envelope")
+	}
+	plainResp, err := dukPayDecrypt(cfg, requestKey, api, envelope)
 	if err != nil {
 		return nil, requestKey, timestamp, errors.New("DukPay response decryption failed")
 	}
