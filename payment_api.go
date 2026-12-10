@@ -127,10 +127,6 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_payment", "Provide request_id, email, positive amount, currency and a valid region or client_ip")
 		return
 	}
-	if !a.ready() {
-		apiError(w, 503, "not_configured", "Payment provider unavailable")
-		return
-	}
 	_, err = a.db.ExecContext(r.Context(), `INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,external_checkout_id,test_mode,payment_method,api_client_id,buyer_region,buyer_ip,api_requested_method)
 		VALUES($1,$2,$3,$4,$5,'web',$6,$7,$8,'',$9,$10,$11,$12) ON CONFLICT(api_client_id,external_checkout_id,test_mode) WHERE api_client_id IS NOT NULL DO NOTHING`, token(), body.ProductCode, body.Product, amount, body.Currency, body.Email, body.RequestID, a.isSandbox(), c.ID, body.Region, body.ClientIP, body.Method)
 	if err != nil {
@@ -142,7 +138,7 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 503, "storage_unavailable", "Unable to load payment")
 		return
 	}
-	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region {
+	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region || o.ClientIP != body.ClientIP {
 		apiError(w, 409, "idempotency_conflict", "This request_id already uses different payment details")
 		return
 	}
@@ -154,11 +150,90 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 409, "payment_closed", "This payment is closed; use a new request_id for a new purchase")
 		return
 	}
-	link := a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
-	response := a.paymentAPIResponse(o, link)
-	response["data"].(map[string]any)["payment_method"] = "auto"
-	response["data"].(map[string]any)["region"] = o.Region
-	respond(w, 200, response)
+	method, region, source, buyerIP := o.Method, o.DetectedRegion, o.RegionSource, o.ClientIP
+	if method == "" {
+		region = lookupPaymentRegion(r.Context(), buyerIP)
+		source = "website_ip"
+		if region == "" {
+			region = o.Region
+			source = "website"
+		}
+		if region == "" {
+			source = "unknown"
+		}
+		method = "stripe"
+		if region == "RU" {
+			method = "dukpay"
+		}
+	}
+	if method == "dukpay" {
+		if o.Currency != "usd" && o.Currency != "rub" {
+			apiError(w, 400, "unsupported_currency", "DukPay supports USD and RUB orders only")
+			return
+		}
+		if buyerIP == "" {
+			apiError(w, 400, "buyer_ip_required", "client_ip is required for Russian DukPay payments")
+			return
+		}
+	} else if !a.ready() {
+		apiError(w, 503, "not_configured", "Stripe test payments are not configured")
+		return
+	}
+	var claimed int64
+	err = a.db.QueryRowContext(r.Context(), `UPDATE orders SET
+		payment_method=CASE WHEN payment_method='' THEN $2 ELSE payment_method END,
+		detected_region=CASE WHEN payment_method='' THEN $3 ELSE detected_region END,
+		region_source=CASE WHEN payment_method='' THEN $4 ELSE region_source END
+		WHERE id=$1 AND status='pending' AND (payment_method IN ('',$2)) RETURNING id`, o.ID, method, region, source).Scan(&claimed)
+	if err != nil {
+		apiError(w, 409, "payment_initialized", "This payment is already initialized with another provider")
+		return
+	}
+	o, err = scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE id=$1", claimed))
+	if err != nil {
+		apiError(w, 503, "storage_unavailable", "Unable to load payment")
+		return
+	}
+	var paymentURL string
+	if method == "dukpay" {
+		cfg, configErr := a.loadDukPayConfig(r.Context())
+		if configErr != nil {
+			apiError(w, 503, "not_configured", "DukPay test payments are not configured")
+			return
+		}
+		paymentURL, err = a.openDukPay(r.Context(), o, buyerIP, cfg)
+	} else {
+		var session stripeSession
+		session, err = a.checkoutSession(r.Context(), o)
+		paymentURL = session.URL
+	}
+	if err != nil || !validProviderURL(paymentURL, method) {
+		apiError(w, 502, "provider_unavailable", "Unable to initialize the payment provider; retry with the same request_id")
+		return
+	}
+	if method == "dukpay" {
+		if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET provider_url=$2 WHERE id=$1 AND status='pending'", o.ID, paymentURL); err != nil {
+			apiError(w, 503, "storage_unavailable", "Unable to save provider checkout")
+			return
+		}
+		o.ProviderURL = paymentURL
+	}
+	respond(w, 200, a.paymentAPIResponse(o, paymentURL))
+}
+
+func validProviderURL(raw, method string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	switch method {
+	case "stripe":
+		return u.Host == "checkout.stripe.com"
+	case "dukpay":
+		return dukPayCheckoutURL(raw)
+	default:
+		return false
+	}
 }
 
 func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +253,7 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	region, _, source := resolvePaymentRegion(r.Context(), r, o)
 	o.DetectedRegion, o.RegionSource = region, source
-	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method=''", o.ID, region, source); err != nil {
+	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method='' AND (detected_region IS DISTINCT FROM $2 OR region_source IS DISTINCT FROM $3)", o.ID, region, source); err != nil {
 		http.Error(w, "Payment unavailable", 503)
 		return
 	}
@@ -189,12 +264,11 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		providerName = "Dukpay test checkout"
 	}
 	// Route is server-selected. Browser fields cannot switch regions or providers.
-	choices := a.apiPaymentMethods(o, region)
 	ready := method == "stripe" && a.ready()
 	if method == "dukpay" {
 		ready = a.dukpayReady(true)
 	}
-	a.page(w, "api_checkout", map[string]any{"Order": o, "Key": key, "Region": region, "RegionSource": source, "Method": method, "ProviderName": providerName, "Ready": ready, "Choices": choices, "Sandbox": true})
+	a.page(w, "api_checkout", map[string]any{"Order": o, "Key": key, "Region": region, "RegionSource": source, "Method": method, "ProviderName": providerName, "Ready": ready, "Sandbox": true})
 }
 
 func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +299,8 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		method = "dukpay"
 	}
 	if method == "dukpay" {
-		if !a.dukpayReady(true) {
+		cfg, configErr := a.loadDukPayConfig(r.Context())
+		if configErr != nil {
 			http.Error(w, "DukPay test configuration is incomplete", 503)
 			return
 		}
@@ -242,7 +317,7 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Payment already initialized; reopen checkout", 409)
 			return
 		}
-		link, e := a.openDukPay(r.Context(), o, ip)
+		link, e := a.openDukPay(r.Context(), o, ip, cfg)
 		if e != nil {
 			http.Error(w, "Unable to initialize DukPay test payment; please retry the same order", 502)
 			return
@@ -301,13 +376,13 @@ func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	if o.Status == "completed" {
 		link = a.receiptURL(o.Key)
 	} else if o.Status == "pending" {
-		link = a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
+		link = o.ProviderURL
 	}
 	respond(w, 200, a.paymentAPIResponse(o, link))
 }
 
 func (a *app) loadPaymentAPIClients(ctx context.Context) ([]paymentAPIClient, error) {
-	rows, err := a.db.QueryContext(ctx, "SELECT id,name,callback,test_callback,active FROM payment_api_clients ORDER BY created_at DESC LIMIT 100")
+	rows, err := a.db.QueryContext(ctx, "SELECT id,name,callback,test_callback,active FROM payment_api_clients ORDER BY created_at DESC, id")
 	if err != nil {
 		return nil, err
 	}
@@ -322,28 +397,71 @@ func (a *app) loadPaymentAPIClients(ctx context.Context) ([]paymentAPIClient, er
 	}
 	return clients, rows.Err()
 }
+
+func (a *app) paymentAPIClientsPage(w http.ResponseWriter, r *http.Request) {
+	clients, err := a.loadPaymentAPIClients(r.Context())
+	if err != nil {
+		http.Error(w, "无法读取支付接口客户端。", http.StatusServiceUnavailable)
+		return
+	}
+	query := r.URL.Query()
+	data := map[string]any{"View": "api_clients", "Base": a.base, "APIClients": clients}
+	for _, client := range clients {
+		if client.ID == query.Get("edit") {
+			data["EditClient"] = client
+		}
+		if client.ID == query.Get("saved") {
+			data["SavedClient"] = client
+		}
+	}
+	if query.Get("edit") != "" && data["EditClient"] == nil {
+		http.NotFound(w, r)
+		return
+	}
+	a.page(w, "admin", data)
+}
+
 func (a *app) savePaymentAPIClient(w http.ResponseWriter, r *http.Request) {
 	if !boundedForm(w, r) {
 		return
 	}
 	testCallback := strings.TrimSpace(r.PostForm.Get("test_callback"))
-	id, name, callback := r.PostForm.Get("id"), strings.TrimSpace(r.PostForm.Get("name")), strings.TrimSpace(r.PostForm.Get("callback"))
+	id, name, callback := strings.TrimSpace(r.PostForm.Get("id")), strings.TrimSpace(r.PostForm.Get("name")), strings.TrimSpace(r.PostForm.Get("callback"))
 	if (testCallback != "" && (!callbackURLValid(testCallback) || len(testCallback) > 2048)) || !apiClientRE.MatchString(id) || name == "" || len(name) > 80 || (callback != "" && (!callbackURLValid(callback) || len(callback) > 2048)) {
 		http.Error(w, "请填写有效的客户端 ID、名称和 HTTPS 回调地址。", 400)
 		return
 	}
-	secret := token() + token()
-	sealed, err := sealSetting(secret, "payment-api:"+id)
-	if err != nil {
-		http.Error(w, "无法配置接口密钥。", 503)
+	active := r.PostForm.Get("active") == "1"
+	var savedID string
+	var err error
+	switch r.PostForm.Get("action") {
+	case "create":
+		secret := token() + token()
+		sealed, sealErr := sealSetting(secret, "payment-api:"+id)
+		if sealErr != nil {
+			http.Error(w, "无法配置接口密钥。", http.StatusServiceUnavailable)
+			return
+		}
+		err = a.db.QueryRowContext(r.Context(), `INSERT INTO payment_api_clients(id,name,callback,active,token_hash,token_encrypted,test_callback) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING id`, id, name, callback, active, hashToken(secret), sealed, testCallback).Scan(&savedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "这个 X-Client-Id 已存在，请在列表中编辑或使用其他 ID。", http.StatusConflict)
+			return
+		}
+	case "update":
+		err = a.db.QueryRowContext(r.Context(), `UPDATE payment_api_clients SET name=$2, callback=$3, active=$4, test_callback=$5 WHERE id=$1 RETURNING id`, id, name, callback, active, testCallback).Scan(&savedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+	default:
+		http.Error(w, "请选择新建或编辑客户端。", http.StatusBadRequest)
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), `INSERT INTO payment_api_clients(id,name,callback,active,token_hash,token_encrypted,test_callback) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,callback=EXCLUDED.callback,test_callback=EXCLUDED.test_callback,active=EXCLUDED.active`, id, name, callback, r.PostForm.Get("active") == "1", hashToken(secret), sealed, testCallback)
 	if err != nil {
 		http.Error(w, "保存失败。", 503)
 		return
 	}
-	http.Redirect(w, r, a.prefix+"/admin/?view=payments&saved=1", 303)
+	http.Redirect(w, r, a.prefix+"/admin/?view=api_clients&saved="+url.QueryEscape(savedID), http.StatusSeeOther)
 }
 func (a *app) paymentAPIClientToken(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")

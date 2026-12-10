@@ -12,7 +12,7 @@ import (
 
 func TestAdminViewsRenderOneSection(t *testing.T) {
 	tmpl := newTemplates()
-	for _, view := range []string{"overview", "orders", "products", "subscriptions", "deliveries", "payment_logs"} {
+	for _, view := range []string{"overview", "orders", "products", "subscriptions", "deliveries", "payment_logs", "api_clients"} {
 		t.Run(view, func(t *testing.T) {
 			data := map[string]any{
 				"View": view, "Prefix": "", "AdminUser": "manager@example.com",

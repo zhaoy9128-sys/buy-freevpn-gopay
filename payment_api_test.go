@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,7 +68,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		a.paymentAPIAuth(handler)(w, r)
 		return w
 	}
-	body := `{"request_id":"external-order-001","product":"Any website product","product_code":"arbitrary-product","email":"api-buyer@example.com","amount":"3.47","currency":"USD","region":"RU"}`
+	body := `{"request_id":"external-order-001","product":"Any website product","product_code":"arbitrary-product","email":"api-buyer@example.com","amount":"3.47","currency":"USD","region":"US"}`
 	// Website-style IDs are fixed tenant identities, including dots. They must
 	// pass authentication while still rejecting another tenant's credentials.
 	dotted := call("GET", "/api/v1/payments/0", "website-shadowgo.org", "", func(w http.ResponseWriter, r *http.Request) {
@@ -98,14 +97,16 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		Data    struct {
 			ID              int64
 			Amount, Product string
+			Method          string `json:"payment_method"`
+			Region          string `json:"region"`
 			URL             string `json:"payment_url"`
 		}
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || !reply.Success || reply.Data.Amount != "3.47" || reply.Data.Product != "Any website product" || reply.Data.URL == "" {
 		t.Fatalf("invalid create response: %s %v", w.Body.String(), err)
 	}
-	if !strings.Contains(reply.Data.URL, "/pay/?key=") {
-		t.Fatalf("API did not return the hosted checkout: %s", reply.Data.URL)
+	if reply.Data.Method != "stripe" || reply.Data.Region != "US" || !strings.HasPrefix(reply.Data.URL, "https://checkout.stripe.com/") {
+		t.Fatalf("API did not return the selected provider checkout: %s", w.Body.String())
 	}
 	id := reply.Data.ID
 	oldGeo := paymentGeoClient
@@ -117,25 +118,12 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"country_code":"` + country + `"}`))}, nil
 	})}
-	getHosted := func(ip string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", "/pay/?key="+url.QueryEscape(reply.Data.URL[strings.Index(reply.Data.URL, "key=")+4:]), nil)
-		req.RemoteAddr = "127.0.0.1:3456"
-		req.Header.Set("X-Real-IP", ip)
-		out := httptest.NewRecorder()
-		a.hostedAPIPayment(out, req)
-		return out
-	}
-	ruPage := getHosted("8.8.8.8")
-	if ruPage.Code != 200 || !strings.Contains(ruPage.Body.String(), "Dukpay test credentials are incomplete") {
-		t.Fatalf("RU hosted checkout route: %d", ruPage.Code)
-	}
-	usPage := getHosted("8.8.4.4")
-	if usPage.Code != 200 || !strings.Contains(usPage.Body.String(), "Stripe") || strings.Contains(usPage.Body.String(), "Dukpay") {
-		t.Fatalf("non-RU hosted checkout route: %d", usPage.Code)
-	}
 	w = call("POST", "/api/v1/payments", "api-test-a", body, a.createPaymentAPI)
 	if w.Code != 200 {
 		t.Fatal("retry failed", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"payment_url":"https://checkout.stripe.com/`) || strings.Contains(w.Body.String(), "/pay/?key=") {
+		t.Fatalf("idempotent retry did not return the provider checkout: %s", w.Body.String())
 	}
 	var count int
 	if err := a.db.QueryRow("SELECT count(*) FROM orders WHERE api_client_id='api-test-a' AND external_checkout_id='external-order-001'").Scan(&count); err != nil || count != 1 {
@@ -149,6 +137,10 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	w = call("GET", path, "api-test-b", "", a.getPaymentAPI)
 	if w.Code != 404 {
 		t.Fatal("another website read this order", w.Code)
+	}
+	w = call("GET", path, "api-test-a", "", a.getPaymentAPI)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"payment_url":"https://checkout.stripe.com/`) {
+		t.Fatal("pending payment query did not return the provider checkout", w.Code, w.Body.String())
 	}
 	o, err := scanOrder(a.db.QueryRow("SELECT "+orderFields+" FROM orders WHERE id=$1", id))
 	if err != nil {

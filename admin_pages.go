@@ -87,8 +87,12 @@ func adminPageURL(prefix, view, query string, page, size int) string {
 }
 
 func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("view") == "payments" {
+	switch r.URL.Query().Get("view") {
+	case "payments":
 		a.paymentSettingsPage(w, r)
+		return
+	case "api_clients":
+		a.paymentAPIClientsPage(w, r)
 		return
 	}
 	ctx := r.Context()

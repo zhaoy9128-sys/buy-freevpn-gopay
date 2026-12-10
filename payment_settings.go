@@ -210,12 +210,7 @@ func (a *app) paymentSettingsPage(w http.ResponseWriter, r *http.Request) {
 		c := cfg.Credentials[mode]
 		views = append(views, stripeSettingsView{mode, maskSetting(c.Key), maskSetting(c.Webhook), c.Publishable, a.base + "/stripe/webhook"})
 	}
-	clients, err := a.loadPaymentAPIClients(r.Context())
-	if err != nil {
-		http.Error(w, "无法读取支付接口客户端。", 503)
-		return
-	}
-	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "APIClients": clients, "DukPayReady": a.dukpayReady(true), "DukPayWebhookURL": a.base + "/dukpay/webhook", "Base": a.base, "Saved": r.URL.Query().Get("saved") == "1"})
+	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "DukPayReady": a.dukpayReady(true), "DukPayWebhookURL": a.base + "/dukpay/webhook", "Saved": r.URL.Query().Get("saved") == "1"})
 }
 func validStripeConfig(mode string, c stripeConfig) bool {
 	return (mode == "test" || mode == "live") && strings.HasPrefix(c.Key, "sk_"+mode+"_") && len(c.Key) >= 20 && len(c.Key) <= 512 && strings.HasPrefix(c.Webhook, "whsec_") && len(c.Webhook) >= 12 && len(c.Webhook) <= 512 && (c.Publishable == "" || strings.HasPrefix(c.Publishable, "pk_"+mode+"_") && len(c.Publishable) <= 512) && !strings.ContainsAny(c.Key+c.Webhook+c.Publishable, "\r\n\t ")

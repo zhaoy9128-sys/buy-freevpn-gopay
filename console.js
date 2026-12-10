@@ -241,3 +241,60 @@ if (paymentLinks) {
     catch (_) { output.focus(); output.select(); status.textContent = '请复制已选中的链接。'; }
   });
 }
+
+const apiCredentials = document.querySelector('[data-api-credentials-dialog]');
+if (apiCredentials && typeof apiCredentials.showModal === 'function') {
+  const output = apiCredentials.querySelector('[data-api-headers]');
+  const copy = apiCredentials.querySelector('[data-api-copy]');
+  const status = apiCredentials.querySelector('[data-api-status]');
+  let request;
+
+  document.querySelectorAll('[data-api-credentials]').forEach(link => {
+    link.addEventListener('click', async event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      output.value = '';
+      copy.disabled = true;
+      status.textContent = '正在读取凭据…';
+      apiCredentials.showModal();
+      try {
+        const response = await fetch(link.href, {
+          credentials: 'same-origin', cache: 'no-store', signal: current.signal,
+        });
+        if (!response.ok) throw new Error('Credentials unavailable');
+        const {client_id, token} = await response.json();
+        if (!client_id || !token) throw new Error('Credentials unavailable');
+        if (!apiCredentials.open || current.signal.aborted) return;
+        output.value = `X-Client-Id: ${client_id}\nAuthorization: Bearer ${token}`;
+        copy.disabled = false;
+        status.textContent = '';
+      } catch (_) {
+        if (apiCredentials.open && !current.signal.aborted) {
+          status.textContent = '无法读取凭据，请重新登录后台后重试。';
+        }
+      }
+    });
+  });
+  apiCredentials.addEventListener('close', () => {
+    if (apiCredentials.open) return;
+    request?.abort();
+    output.value = '';
+    copy.disabled = true;
+    status.textContent = '';
+  });
+  copy.addEventListener('click', async () => {
+    const current = request;
+    try {
+      await navigator.clipboard.writeText(output.value);
+      if (apiCredentials.open && current === request) status.textContent = '请求头已复制。';
+    } catch (_) {
+      if (!apiCredentials.open || current !== request) return;
+      output.focus();
+      output.select();
+      status.textContent = '请复制已选中的请求头。';
+    }
+  });
+}

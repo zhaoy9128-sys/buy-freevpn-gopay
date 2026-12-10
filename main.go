@@ -93,7 +93,7 @@ type order struct {
 	RecurringAmount                                                                     int64
 	LegacyKeyHash                                                                       string
 	APIClient                                                                           string
-	Region, ClientIP, DetectedRegion, RegionSource, APIRequestedMethod                  string
+	Region, ClientIP, DetectedRegion, RegionSource, APIRequestedMethod, ProviderURL     string
 	ID, ProductID, Amount, SubscriptionID                                               int64
 	Key, Slug, Name, Image, Currency, Source, Email, UserID, Device, Origin, ExternalID string
 	Scheme, Period, Status, Session, Payment, Invoice, Method                           string
@@ -103,10 +103,10 @@ type order struct {
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements,coalesce(api_client_id,''),buyer_region,buyer_ip,detected_region,region_source,api_requested_method"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements,coalesce(api_client_id,''),buyer_region,buyer_ip,detected_region,region_source,api_requested_method,provider_url"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements, &o.APIClient, &o.Region, &o.ClientIP, &o.DetectedRegion, &o.RegionSource, &o.APIRequestedMethod)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements, &o.APIClient, &o.Region, &o.ClientIP, &o.DetectedRegion, &o.RegionSource, &o.APIRequestedMethod, &o.ProviderURL)
 	return
 }
 
@@ -171,6 +171,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.js", asset("application/javascript; charset=UTF-8", consoleJS))

@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
   <link rel="stylesheet" href="{{.Prefix}}/assets/console-v10.css">
-  <script defer src="{{.Prefix}}/assets/console-v9.js"></script>
+  <script defer src="{{.Prefix}}/assets/console-v10.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -24,6 +24,7 @@
   {{else if eq . "sites"}}<circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>
   {{else if eq . "payment_logs"}}<path d="M3 12h4l3-8 4 16 3-8h4"/>
   {{else if eq . "payments"}}<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18M7 14h4"/>
+  {{else if eq . "api_clients"}}<circle cx="8" cy="10" r="4"/><path d="m11 13 6.5 6.5 3-3-2-2-1.5 1.5-2-2 1.5-1.5-2-2L12 13"/>
   {{end}}
 </svg>
 {{end}}
@@ -75,24 +76,24 @@
         <a href="{{.Prefix}}/admin/?view=subscriptions" {{if eq .View "subscriptions"}}aria-current="page"{{end}}>{{template "nav-icon" "subscriptions"}}订阅</a>
         <a href="{{.Prefix}}/admin/?view=deliveries" {{if eq .View "deliveries"}}aria-current="page"{{end}}>{{template "nav-icon" "deliveries"}}同步记录</a>
         <a href="{{.Prefix}}/admin/?view=payments" {{if eq .View "payments"}}aria-current="page"{{end}}>{{template "nav-icon" "payments"}}支付设置</a>
+        <a href="{{.Prefix}}/admin/?view=api_clients" {{if eq .View "api_clients"}}aria-current="page"{{end}}>{{template "nav-icon" "api_clients"}}接口管理</a>
       </nav>
     </aside>
 
     <main class="workspace">
       <header class="workspace-bar">
-        <div class="workspace-location"><span>工作台</span><span aria-hidden="true">/</span><strong>{{if eq .View "overview"}}经营概览{{else if eq .View "products"}}商品与套餐{{else if eq .View "orders"}}订单管理{{else if eq .View "subscriptions"}}订阅管理{{else if eq .View "payment_logs"}}支付日志{{else if eq .View "payments"}}支付设置{{else if eq .View "deliveries"}}同步记录{{else}}售后管理{{end}}</strong></div>
+        <div class="workspace-location"><span>工作台</span><span aria-hidden="true">/</span><strong>{{if eq .View "overview"}}经营概览{{else if eq .View "products"}}商品与套餐{{else if eq .View "orders"}}订单管理{{else if eq .View "subscriptions"}}订阅管理{{else if eq .View "payment_logs"}}支付日志{{else if eq .View "payments"}}支付设置{{else if eq .View "api_clients"}}接口管理{{else if eq .View "deliveries"}}同步记录{{else}}售后管理{{end}}</strong></div>
         <div class="account"><span class="avatar" aria-hidden="true">A</span><strong>{{.AdminUser}}</strong>
           <form action="{{.Prefix}}/admin/logout" method="post"><button class="button quiet" type="submit">退出登录</button></form>
         </div>
       </header>
 
+      {{if eq .View "api_clients"}}{{template "api-clients" .}}{{end}}
       {{if eq .View "payments"}}
 <section class="panel" id="payments">
  <div class="panel-heading"><div><h1>支付设置</h1><p>分别管理 Stripe 沙盒和正式环境。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
  <div class="panel-body">
- <div class="settings-card"><h2>通用支付 API · 网站接入</h2><p>官网后端传任意商品名称、邮箱和最终金额，无需先建商品；新接口仅创建单次付款。每个官网使用独立客户端 ID 和 Token。</p><p><code>POST {{.Base}}/api/v1/payments</code> · <code>GET {{.Base}}/api/v1/payments/{id}</code></p>
- <form class="field-grid" action="{{.Prefix}}/admin/payment-client" method="post"><label>客户端 ID<input name="id" placeholder="例如 shadowgo-web" minlength="3" maxlength="64" required></label><label>网站名称<input name="name" maxlength="80" required></label><label>正式付款回调地址<input type="url" name="callback" placeholder="https://example.com/api/payment/notify" maxlength="2048"></label><label>沙盒付款回调地址（独立测试环境）<input type="url" name="test_callback" placeholder="https://test.example.com/api/payment/notify" maxlength="2048"></label><label class="checkbox"><input type="checkbox" name="active" value="1" checked>启用接口</label><p class="settings-help">多个网站各建一个客户端，分别使用自己的 ID 和 Token。若由同一个后端接收通知，在每个客户端的正式和沙盒回调字段填入同一个已部署的 HTTPS 地址；接收端按 X-Client-Id 和该客户端 Token 验证并区分网站。测试与正式通知可使用同一地址。此处按客户端保存，没有全局回调设置。已有客户端可更新名称、回调地址和启用状态，Token 保持不变。回调留空时只能通过查单确认结果。Token 仅保存在各网站后端。</p><button class="button primary" type="submit">保存客户端</button></form>
- <div class="table-scroll"><table><thead><tr><th>客户端</th><th>正式 / 沙盒回调</th><th>状态</th><th>凭据</th></tr></thead><tbody>{{range .APIClients}}<tr><td><strong>{{.Name}}</strong><small>{{.ID}}</small></td><td><small>{{if .Callback}}{{.Callback}}{{else}}正式：仅查单{{end}}</small><small>{{if .TestCallback}}{{.TestCallback}}{{else}}沙盒：仅查单{{end}}</small></td><td>{{if .Active}}启用{{else}}停用{{end}}</td><td><a class="button" href="{{$.Prefix}}/admin/payment-client/token?id={{.ID}}" target="_blank" rel="noopener noreferrer">查看 Token</a></td></tr>{{else}}<tr><td colspan="4">尚未创建客户端。</td></tr>{{end}}</tbody></table></div></div>
+ <a class="button" href="{{.Prefix}}/admin/?view=api_clients">管理网站接口凭据</a>
  <div class="settings-card"><h2>DukPay · 俄罗斯测试支付</h2><p>状态：{{if .DukPayReady}}测试配置已启用{{else}}待配置{{end}}。通用支付 API 的俄区订单使用此通道，固定请求 DukPay 测试地址，不会真实扣款。</p><p>回调地址：<code>{{.DukPayWebhookURL}}</code></p><form class="field-grid" action="{{.Prefix}}/admin/dukpay" method="post"><label>测试 SecretID<input name="secret_id" type="password" autocomplete="new-password" placeholder="留空保留已保存内容" maxlength="128"></label><label>DukPay 产品 ID（可选）<input name="product_id" maxlength="128" placeholder="需要时填写 X-PRODUCT-ID"></label><label>商户 RSA 私钥<textarea name="merchant_private_key" rows="3" placeholder="PKCS#8 Base64 或 PEM；留空保留，不回显"></textarea></label><label>DukPay RSA 平台公钥<textarea name="platform_public_key" rows="3" placeholder="X.509 Base64 或 PEM；留空保留"></textarea></label><label class="checkbox"><input type="checkbox" name="enabled" value="1" {{if .DukPayReady}}checked{{end}}>启用 DukPay 测试通道</label><p class="settings-help">密钥加密保存，只用于测试环境。商户公钥提交到 DukPay 后，将平台返回的 SecretID 和 DukPay RSA 公钥配置在这里。</p><button class="button primary" type="submit">保存 DukPay 测试配置</button></form></div>
  <div class="settings-card"><h2>QR NSPK · 银行支付</h2><p>{{if .NSPKConfigured}}商户密钥已在服务器配置{{else}}尚未配置商户密钥{{end}}。正式环境的全部 USD/RUB 单次购买共用此通道；订阅使用 Stripe。付款链接追加 payment_method=nspk 即可默认选择。</p><p>回调地址：{{.NSPKWebhookURL}}。退款 API 尚未提供，QR NSPK 订单需在收款方后台办理退款，不能使用 Stripe 退款入口。</p></div>
  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
@@ -312,6 +313,54 @@
 {{end}}
 
 {{define "return-fields"}}<input type="hidden" name="return" value="{{.Return}}">{{end}}
+
+{{define "api-clients"}}
+<section class="panel" id="api_clients">
+ <div class="panel-heading">
+  <div><h1>接口管理</h1><p>为每个网站生成独立的支付接口凭据。</p></div>
+  <a class="button primary" href="{{.Prefix}}/admin/?view=api_clients#client-form">新建客户端</a>
+ </div>
+ <div class="panel-body">
+  <p class="settings-help">创建付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments</code><br>查询订单 <code>GET {{.Base}}{{.Prefix}}/api/v1/payments/{id}</code></p>
+  {{with .SavedClient}}
+  <p class="settings-success" role="status">已保存 {{.Name}}。 <a href="{{$.Prefix}}/admin/payment-client/token?id={{.ID}}" data-api-credentials>查看并复制凭据</a></p>
+  {{end}}
+  {{$client := .EditClient}}
+  <form class="settings-card field-grid" id="client-form" action="{{.Prefix}}/admin/payment-client" method="post">
+   <h2>{{if $client}}编辑客户端{{else}}新建客户端{{end}}</h2>
+   <input type="hidden" name="action" value="{{if $client}}update{{else}}create{{end}}">
+   <label>X-Client-Id<input name="id" value="{{with $client}}{{.ID}}{{end}}" placeholder="例如 website-shadowgo.org" minlength="3" maxlength="64" autocomplete="off" spellcheck="false" required {{if $client}}readonly{{end}}><small>可以填写对方网站域名，例如 example.com。</small></label>
+   <label>显示名称<input name="name" value="{{with $client}}{{.Name}}{{end}}" placeholder="例如 ShadowGo 官网" maxlength="80" required><small>方便在后台识别接入网站。</small></label>
+   <label>正式回调地址（选填）<input type="url" name="callback" value="{{with $client}}{{.Callback}}{{end}}" placeholder="https://example.com/api/payment/notify" maxlength="2048"></label>
+   <label>沙盒回调地址（选填）<input type="url" name="test_callback" value="{{with $client}}{{.TestCallback}}{{end}}" placeholder="https://test.example.com/api/payment/notify" maxlength="2048"></label>
+   <label class="checkbox"><input type="checkbox" name="active" value="1" {{if $client}}{{if $client.Active}}checked{{end}}{{else}}checked{{end}}>启用接口</label>
+   <p class="settings-help">{{if $client}}编辑时继续使用原有 Token。{{else}}新建后会自动生成专属 Token。{{end}}回调留空时，网站可通过查单接口确认付款结果。</p>
+   <div class="row-actions"><button class="button primary" type="submit">{{if $client}}保存修改{{else}}创建并生成 Token{{end}}</button>{{if $client}}<a class="button quiet" href="{{.Prefix}}/admin/?view=api_clients">取消编辑</a>{{end}}</div>
+  </form>
+ </div>
+ <div class="table-scroll">
+  <table>
+   <thead><tr><th>网站 / X-Client-Id</th><th>正式 / 沙盒回调</th><th>状态</th><th>操作</th></tr></thead>
+   <tbody>{{range .APIClients}}
+    <tr>
+     <td><strong>{{.Name}}</strong><small>{{.ID}}</small></td>
+     <td><small>正式 · {{if .Callback}}{{.Callback}}{{else}}仅查单{{end}}</small><small>沙盒 · {{if .TestCallback}}{{.TestCallback}}{{else}}仅查单{{end}}</small></td>
+     <td><span class="pill {{if .Active}}green{{else}}gray{{end}}">{{if .Active}}启用{{else}}停用{{end}}</span></td>
+     <td><div class="row-actions"><a class="button" href="{{$.Prefix}}/admin/payment-client/token?id={{.ID}}" data-api-credentials>查看凭据</a><a class="button quiet" href="{{$.Prefix}}/admin/?view=api_clients&amp;edit={{.ID}}#client-form">编辑</a></div></td>
+    </tr>
+   {{else}}<tr><td colspan="4">尚未创建客户端。</td></tr>{{end}}</tbody>
+  </table>
+ </div>
+</section>
+
+<dialog class="payment-link-dialog" data-api-credentials-dialog aria-labelledby="api-credentials-title">
+ <div class="payment-link-top"><h2 id="api-credentials-title">接口凭据</h2><form method="dialog"><button type="submit" class="button quiet">关闭</button></form></div>
+ <p class="settings-help">请将凭据交给对方网站后端配置。</p>
+ <label class="payment-link-copy">请求头<textarea rows="4" readonly spellcheck="false" data-api-headers></textarea></label>
+ <button type="button" class="button primary" data-api-copy disabled>复制请求头</button>
+ <p class="settings-help" role="status" data-api-status></p>
+</dialog>
+{{end}}
 
 {{define "order-support-action"}}
 {{if .URL}}<small><a href="{{.URL}}">{{.Label}}</a></small>{{else if .Label}}<small>{{.Label}}</small>{{end}}

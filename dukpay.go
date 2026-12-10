@@ -385,13 +385,9 @@ func dukPayCheckoutURL(raw string) bool {
 	return e == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && (u.Port() == "" || u.Port() == "443")
 }
 
-func (a *app) openDukPay(ctx context.Context, o order, ip string) (string, error) {
+func (a *app) openDukPay(ctx context.Context, o order, ip string, cfg dukPayConfig) (string, error) {
 	if !o.TestMode || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
 		return "", errors.New("DukPay requires a USD/RUB test API order")
-	}
-	cfg, err := a.loadDukPayConfig(ctx)
-	if err != nil {
-		return "", err
 	}
 	businessNo := "GP" + strconv.FormatInt(o.ID, 10)
 	res, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_payments(order_id,business_no,status) VALUES($1,$2,'creating') ON CONFLICT(order_id) DO NOTHING", o.ID, businessNo)

@@ -1,6 +1,6 @@
 # 外部网站支付接口（测试版）
 
-外部网站后端创建订单，支付站生成付款页并负责收款。无需预先在支付站建商品；网站可按每笔订单提交商品名称和最终金额。
+外部网站后端调用接口创建订单，支付站直接向 Stripe 或 DukPay 创建收银台。网站将返回的 `data.payment_url` 直接打开即可，不会先进入支付站的商品详情或中间付款页。无需预先在支付站建商品；网站可按每笔订单提交商品名称和最终金额。
 
 ## 测试环境
 
@@ -15,6 +15,10 @@ Content-Type: application/json
 ```
 
 每个接入网站在支付后台登记一个客户端，使用自己的 `X-Client-Id` 和 Token；凭据固定不随购买用户变化。`website-shadowgo.org` 必须先注册，不能仅修改请求头。不同用户每笔提交自己的 `request_id` 和 `email`。Token 仅保存在对应网站后端。
+
+在支付后台打开「接口管理 → 新建客户端」，将对方域名（例如 `example.com`）填入 `X-Client-Id`，显示名称可自行填写。创建后点击「查看凭据 → 复制请求头」，将该网站的两行请求头交给对方后端。
+
+创建订单时，支付站会根据买家公网 IP 和国家代码确定通道，并在本接口响应中直接返回 Stripe 或 DukPay 收银台链接。网站把用户导航到 `data.payment_url`。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
 
 ### 多个网站共用一个回调地址
 
@@ -43,9 +47,9 @@ Content-Type: application/json
 }
 ```
 
-必填 `request_id`、`email`、`amount`。`product` 和 `product_code` 可省略；商品可每單不同，不要求预先录入。金额为最终应付金额的十进制字符串，最多两位小数。`currency` 默认 USD。`region` 使用 ISO 国家二位码；`client_ip` 可传真实买家的公网 IP。二者作为检测失败时的地区回退信息。
+必填 `request_id`、`email`、`amount`。`product` 和 `product_code` 可省略；商品可每单不同，不要求预先录入。金额为最终应付金额的十进制字符串，最多两位小数。`currency` 默认 USD。`region` 使用 ISO 国家二位码。为按买家所在地选择通道，建议同时传真实买家的公网 `client_ip` 和国家 `region`；俄区 DukPay 下单必须提供买家公网 `client_ip`。
 
-支付页会优先根据买家打开页面时的 IP 判断地区；识别失败时使用网站提交的 `client_ip` 对应地区，再失败时使用 `region`。支付站不会用网站服务器 IP 代替买家 IP。IP 地理查询使用 ipwho.is，可能存在查询失败或 VPN 影响地区判断的情况。
+创建付款时，支付站优先根据网站提交的买家公网 `client_ip` 判断地区；识别失败或未提供 IP 时使用 `region`。支付站不会用网站服务器 IP 代替买家 IP。IP 地理查询使用 ipwho.is，可能存在查询失败或 VPN 影响地区判断的情况。
 
 路由固定由支付站执行：检测为俄罗斯（RU）走 Dukpay 测试通道，其他地区走 Stripe 测试通道。网站不能在请求中指定或覆盖支付通道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 payment.completed。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 目前对 BANK_CARD 和 SBP 测试下单均返回 2018（no channel is currently available），需收款方为商户开通俄罗斯通道；接口部署不代表通道已开通。
 
@@ -62,12 +66,12 @@ Content-Type: application/json
     "email": "buyer@example.com",
     "amount": "8.99",
     "currency": "USD",
-    "payment_method": "auto",
+    "payment_method": "stripe",
     "region": "US",
     "status": "pending",
     "paid": false,
     "test_mode": true,
-    "payment_url": "https://buy.freevpn.fyi/pay/?key=...",
+    "payment_url": "https://checkout.stripe.com/c/pay/...",
     "receipt_url": "https://buy.freevpn.fyi/orders-success/?key=...",
     "transaction_id": "",
     "paid_at": ""
@@ -75,7 +79,7 @@ Content-Type: application/json
 }
 ```
 
-网站保存返回的 `id`，并让用户打开 `payment_url`。只有支付站收到并核验支付机构确认后，状态才会成为 `completed` / `paid=true`。测试环境不代表真实收款。
+网站保存返回的 `id`，并将用户直接跳转到 `payment_url`。Stripe 响应链接域名为 `checkout.stripe.com`；俄区成功创建时返回 DukPay 提供的 HTTPS 收银台链接，且 `payment_method` 为 `dukpay`。重复提交相同 `request_id` 会复用原订单和渠道收银台，查单时待付款订单也返回该收银台链接。只有支付站收到并核验支付机构确认后，状态才会成为 `completed` / `paid=true`。测试环境不代表真实收款。
 
 ## 幂等、查询和付款通知
 

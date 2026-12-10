@@ -237,8 +237,11 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	var session stripeSession
 	if o.Session != "" {
 		err := a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(o.Session), nil, "", &session)
-		if err == nil && session.URL == "" {
-			return session, errors.New("checkout session has closed")
+		if err == nil {
+			if !validProviderURL(session.URL, "stripe") {
+				return session, errors.New("checkout session has closed or returned an invalid URL")
+			}
+			_, err = a.db.ExecContext(ctx, "UPDATE orders SET provider_url=$2 WHERE id=$1 AND stripe_session=$3", o.ID, session.URL, o.Session)
 		}
 		return session, err
 	}
@@ -283,11 +286,10 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	if err := a.stripe(ctx, "POST", "checkout/sessions", v, "gopay-checkout-"+o.Key, &session); err != nil {
 		return session, err
 	}
-	u, err := url.Parse(session.URL)
-	if err != nil || u.Scheme != "https" || u.Host != "checkout.stripe.com" || session.ID == "" {
+	if !validProviderURL(session.URL, "stripe") || session.ID == "" {
 		return session, errors.New("unexpected checkout session")
 	}
-	_, err = a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=$2 WHERE id=$1 AND (stripe_session IS NULL OR stripe_session=$2)", o.ID, session.ID)
+	_, err := a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=$2,provider_url=$3 WHERE id=$1 AND (stripe_session IS NULL OR stripe_session=$2)", o.ID, session.ID, session.URL)
 	return session, err
 }
 
