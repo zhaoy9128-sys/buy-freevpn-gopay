@@ -106,10 +106,6 @@
                 </label>
               {{end}}
             </fieldset>
-            <div class="dukpay-phone" data-dukpay-phone hidden>
-              <label for="dukpay-phone">Российский номер телефона</label>
-              <input id="dukpay-phone" type="tel" name="dukpay_phone" autocomplete="tel" placeholder="+7 (9xx) xxx-xx-xx" maxlength="24" disabled>
-            </div>
             {{if .ChannelLocked}}<p class="dukpay-notice">Способ оплаты для этого заказа уже выбран.</p>{{end}}
             <button class="dukpay-submit" type="submit" {{if not .CanPay}}disabled{{end}}>
               <span data-button-label>Перейти к оплате</span>

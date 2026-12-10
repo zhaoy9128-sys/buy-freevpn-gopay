@@ -564,11 +564,8 @@ type dukPayChannel struct {
 }
 
 var dukPayChannels = [...]dukPayChannel{
-	{"SBP", "sbp", "СБП", "Быстрый платёж по QR-коду", 10, 1000000},
 	{"SBER_PAY", "sberpay", "SberPay", "Через приложение СберБанк Онлайн", 1, 500000},
-	{"TINKOFF_PAY", "tinkoff-pay", "Tinkoff Pay", "Через приложение Т-Банка", 5, 600000},
 	{"YOOMONEY", "yoomoney", "ЮMoney", "Кошелёк ЮMoney", 1, 250000},
-	{"DCB", "dcb", "Со счёта телефона", "Оплата через мобильного оператора", 10, 15000},
 	{"BANK_CARD", "bank-card", "Банковская карта", "Оплата картой на странице банка", 5, 350000},
 }
 
@@ -681,8 +678,11 @@ func (a *app) openDukPay(ctx context.Context, o order, channel string, propertie
 		a.db.ExecContext(context.Background(), "UPDATE dukpay_payments SET status='unknown',next_check=now()+interval '15 seconds' WHERE order_id=$1 AND status='creating'", o.ID)
 	}()
 	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.dukPayWebhookURL(o.TestMode), "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": properties}
-	response, _, _, err := a.dukPayCall(ctx, cfg, "orderCreateV2", plain)
+	response, requestKey, _, err := a.dukPayCall(ctx, cfg, "orderCreateV2", plain)
 	if err != nil {
+		if requestKey != "" {
+			err = fmt.Errorf("orderCreateV2 request_key=%s: %w", requestKey, err)
+		}
 		a.db.ExecContext(ctx, "UPDATE dukpay_payments SET status='unknown',last_result=$2,next_check=now()+interval '15 seconds',updated_at=now() WHERE order_id=$1 AND status='creating'", o.ID, err.Error())
 		return "", err
 	}

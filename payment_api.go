@@ -206,33 +206,11 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 400, "amount_outside_channel_limits", "The amount is outside the selected payment method limits")
 			return
 		}
-		phone := ""
-		if direct.Code == "DCB" {
-			phone = dukPayMobileNumber(body.Phone)
-			if phone == "" {
-				apiError(w, 400, "invalid_phone", "Provide a Russian mobile number for carrier billing")
-				return
-			}
-		}
-		if (body.Phone != "" && direct.Code != "DCB") || (body.DeviceOS != "" && direct.Code != "TINKOFF_PAY") || body.DeviceID != "" {
-			apiError(w, 400, "invalid_channel_fields", "phone is for DCB and device_os is for Tinkoff Pay")
+		if body.Phone != "" || body.DeviceOS != "" || body.DeviceID != "" {
+			apiError(w, 400, "invalid_channel_fields", "phone, device_os and device_id are not supported for these DukPay channels")
 			return
 		}
-		body.Phone = phone
-		directProperties = dukPayProperties(direct.Code, body.ClientIP, body.Product, "", phone)
-		if direct.Code == "TINKOFF_PAY" {
-			if body.DeviceOS == "" {
-				body.DeviceOS = "Windows"
-			}
-			switch body.DeviceOS {
-			case "Windows":
-			case "iOS", "Android":
-				directProperties["device"], directProperties["os"] = "mobile", body.DeviceOS
-			default:
-				apiError(w, 400, "invalid_device_os", "device_os must be Windows, Android or iOS")
-				return
-			}
-		}
+		directProperties = dukPayProperties(direct.Code, body.ClientIP, body.Product, "", "")
 		body.Method = "dukpay/" + direct.Slug
 	} else if provider != "dukpay-subscription" && (body.Phone != "" || body.DeviceOS != "" || body.DeviceID != "") {
 		apiError(w, 400, "invalid_channel_fields", "Additional buyer details are only supported by the matching DukPay endpoint")
@@ -506,14 +484,6 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Select a payment method available for this amount", 400)
 			return
 		}
-		var phone string
-		if channel == "DCB" {
-			phone = dukPayMobileNumber(r.PostForm.Get("dukpay_phone"))
-			if phone == "" {
-				http.Error(w, "Enter a Russian mobile number for carrier billing", 400)
-				return
-			}
-		}
 		if o.ClientIP != "" {
 			ip = o.ClientIP
 		}
@@ -535,7 +505,7 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Payment already initialized; reopen checkout", 409)
 			return
 		}
-		properties := dukPayProperties(channel, ip, o.Name, r.UserAgent(), phone)
+		properties := dukPayProperties(channel, ip, o.Name, r.UserAgent(), "")
 		link, err := a.openDukPay(r.Context(), o, channel, properties, cfg)
 		if errors.Is(err, errDukPayChannelLocked) {
 			http.Error(w, "A payment method is already set for this order. Reopen this checkout to continue.", 409)

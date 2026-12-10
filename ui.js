@@ -22,18 +22,6 @@ if (checkout) {
     plan.addEventListener('change', updateSummary);
     updateSummary();
   }
-  const carrierFields = checkout.querySelector('[data-dukpay-phone]');
-  if (carrierFields) {
-    const phone = carrierFields.querySelector('input');
-    const updateCarrierFields = () => {
-      const selected = checkout.querySelector('[name="dukpay_channel"]:checked')?.value === 'DCB';
-      carrierFields.hidden = !selected;
-      phone.disabled = !selected;
-      phone.required = selected;
-    };
-    checkout.addEventListener('change', updateCarrierFields);
-    updateCarrierFields();
-  }
   checkout.addEventListener('submit', async event => {
     event.preventDefault();
     const button = checkout.querySelector('button[type="submit"]');

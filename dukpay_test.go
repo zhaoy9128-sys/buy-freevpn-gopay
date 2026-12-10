@@ -110,6 +110,7 @@ func TestDukPayTestEnvironmentProbe(t *testing.T) {
 		return strings.TrimSpace(string(b))
 	}
 	cfg := dukPayConfig{SecretID: read("secret_id.txt")}
+	cfg.ProductID = strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_PROBE_PRODUCT_ID"))
 	var e error
 	cfg.MerchantPrivate, e = decodeDukPayPrivate(read("merchant_private.pk8.b64"))
 	if e != nil {
@@ -128,7 +129,15 @@ func TestDukPayTestEnvironmentProbe(t *testing.T) {
 		if method == "" {
 			method = "BANK_CARD"
 		}
-		request = map[string]any{"businessNo": "GP-QA-" + strconv.FormatInt(time.Now().UnixNano(), 10), "country": "RUS", "currency": "USD", "orderAmount": "1.00", "paymentMethod": method, "callbackUrl": "https://buy.freevpn.fyi/dukpay/webhook", "redirectUrl": "https://buy.freevpn.fyi/", "properties": map[string]string{"clientIp": "77.88.8.8", "device": "pc", "description": "DukPay test integration"}}
+		currency := strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_PROBE_CURRENCY"))
+		if currency == "" {
+			currency = "USD"
+		}
+		amount := strings.TrimSpace(os.Getenv("GOPAY_DUKPAY_PROBE_AMOUNT"))
+		if amount == "" {
+			amount = "1.00"
+		}
+		request = map[string]any{"businessNo": "GP-QA-" + strconv.FormatInt(time.Now().UnixNano(), 10), "country": "RUS", "currency": currency, "orderAmount": amount, "paymentMethod": method, "callbackUrl": "https://buy.freevpn.fyi/dukpay/webhook", "redirectUrl": "https://buy.freevpn.fyi/", "properties": map[string]string{"clientIp": "77.88.8.8", "device": "pc", "description": "DukPay test integration"}}
 	}
 	data, _, _, e := a.dukPayCall(context.Background(), cfg, api, request)
 	if e != nil {
@@ -256,7 +265,7 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		var orderRequest struct {
 			BusinessNo, Currency, OrderAmount, PaymentMethod string
 		}
-		if json.Unmarshal(plain, &orderRequest) != nil || orderRequest.Currency != "RUB" || orderRequest.OrderAmount != "100.00" || orderRequest.PaymentMethod != "SBP" {
+		if json.Unmarshal(plain, &orderRequest) != nil || orderRequest.Currency != "RUB" || orderRequest.OrderAmount != "100.00" || orderRequest.PaymentMethod != "SBER_PAY" {
 			t.Fatalf("unexpected DukPay order request: %s", plain)
 		}
 		providerResponse := []byte(`{"orderNo":"mock-` + orderRequest.BusinessNo + `","businessNo":"` + orderRequest.BusinessNo + `","currency":"RUB","orderAmount":"100.00","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/checkout/api-direct"}}`)
@@ -311,9 +320,14 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		return w
 	}
 	w := page()
-	for _, code := range []string{"SBP", "SBER_PAY", "TINKOFF_PAY", "YOOMONEY", "DCB", "BANK_CARD"} {
+	for _, code := range []string{"SBER_PAY", "YOOMONEY", "BANK_CARD"} {
 		if !strings.Contains(w.Body.String(), `value="`+code+`"`) {
 			t.Errorf("checkout missing %s", code)
+		}
+	}
+	for _, code := range []string{"SBP", "TINKOFF_PAY", "DCB"} {
+		if strings.Contains(w.Body.String(), `value="`+code+`"`) {
+			t.Errorf("checkout unexpectedly includes %s", code)
 		}
 	}
 	if w.Code != http.StatusOK || providerCalls != 0 {
@@ -333,12 +347,17 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 	}
 	const providerURL = "https://pay.dukpay.test/checkout/api-direct"
 	for range 2 {
-		if w = start("SBP"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), providerURL) || providerCalls != 1 {
+		if w = start("SBER_PAY"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), providerURL) || providerCalls != 1 {
 			t.Fatalf("payment did not reuse checkout: %d calls=%d %s", w.Code, providerCalls, w.Body.String())
 		}
 	}
 	if w = start("YOOMONEY"); w.Code != http.StatusConflict || providerCalls != 1 {
 		t.Fatalf("changing method created a second checkout: %d", w.Code)
+	}
+	for _, removed := range []string{"SBP", "TINKOFF_PAY", "DCB"} {
+		if w = start(removed); w.Code != http.StatusBadRequest || providerCalls != 1 {
+			t.Errorf("removed DukPay method %s was accepted: %d calls=%d", removed, w.Code, providerCalls)
+		}
 	}
 	if w = page(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != providerURL {
 		t.Fatalf("reopening checkout did not resume selected provider: %d", w.Code)
@@ -364,12 +383,17 @@ func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		return w
 	}
 	for range 2 {
-		if w := callDirect("sbp"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"payment_url":"`+providerURL+`"`) || providerCalls != 2 {
+		if w := callDirect("sberpay"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"payment_url":"`+providerURL+`"`) || providerCalls != 2 {
 			t.Fatalf("DukPay direct route did not reuse its provider checkout: %d, calls=%d, %s", w.Code, providerCalls, w.Body.String())
 		}
 	}
 	if w := callDirect("yoomoney"); w.Code != http.StatusConflict || providerCalls != 2 {
 		t.Fatalf("DukPay direct route reused a request ID for a new channel: %d", w.Code)
+	}
+	for _, removed := range []string{"sbp", "tinkoff-pay", "dcb"} {
+		if w := callDirect(removed); w.Code != http.StatusNotFound || providerCalls != 2 {
+			t.Errorf("removed direct channel %s was accepted: %d calls=%d", removed, w.Code, providerCalls)
+		}
 	}
 }
 

@@ -53,31 +53,8 @@ test('only a completed web receipt notifies its opener using the configured orig
   run(receipt, null);
 });
 
-test('DukPay asks for a mobile number only for carrier billing', () => {
-  const phone = {};
-  const carrierFields = { querySelector: () => phone };
-  const handles = {};
-  let selected;
-  const checkout = {
-    querySelector: selector => {
-      if (selector === '[data-dukpay-phone]') return carrierFields;
-      if (selector === '[name="dukpay_channel"]:checked') return selected;
-      return null;
-    },
-    addEventListener: (event, handler) => { handles[event] = handler; },
-  };
-  const document = { querySelector: selector => selector === '[data-checkout]' ? checkout : null };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), { document });
-  assert.equal(carrierFields.hidden, true);
-  assert.equal(phone.disabled, true);
-  selected = { value: 'DCB' };
-  handles.change();
-  assert.equal(carrierFields.hidden, false);
-  assert.equal(phone.disabled, false);
-  assert.equal(phone.required, true);
-  selected = { value: 'SBP' };
-  handles.change();
-  assert.equal(carrierFields.hidden, true);
-  assert.equal(phone.disabled, true);
-  assert.equal(phone.required, false);
+test('DukPay renders the channel selector without carrier billing fields', () => {
+  const html = fs.readFileSync(__dirname + '/ui.html', 'utf8');
+  assert.match(html, /type="radio" name="dukpay_channel" value="{{.Code}}"/);
+  assert.doesNotMatch(html, /name="dukpay_phone"/);
 });

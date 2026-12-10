@@ -168,7 +168,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.js", asset("application/javascript; charset=UTF-8", controlsJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.css", asset("text/css; charset=UTF-8", controlsCSS))
-	for _, slug := range []string{"sbp", "sberpay", "tinkoff-pay", "yoomoney"} {
+	for _, slug := range []string{"sberpay", "yoomoney"} {
 		path := "dukpay-logos/" + slug + ".png"
 		logo, err := dukPayLogos.ReadFile(path)
 		if err != nil {
