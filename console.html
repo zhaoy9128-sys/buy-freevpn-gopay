@@ -321,7 +321,7 @@
   <a class="button primary" href="{{.Prefix}}/admin/?view=api_clients#client-form">新建客户端</a>
  </div>
  <div class="panel-body">
-  <p class="settings-help">创建付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments</code><br>查询订单 <code>GET {{.Base}}{{.Prefix}}/api/v1/payments/{id}</code></p>
+  <p class="settings-help">创建 Stripe 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/stripe</code><br>创建 DukPay 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/dukpay</code><br>查询订单 <code>GET {{.Base}}{{.Prefix}}/api/v1/payments/{id}</code></p>
   {{with .SavedClient}}
   <p class="settings-success" role="status">已保存 {{.Name}}。 <a href="{{$.Prefix}}/admin/payment-client/token?id={{.ID}}" data-api-credentials>查看并复制凭据</a></p>
   {{end}}

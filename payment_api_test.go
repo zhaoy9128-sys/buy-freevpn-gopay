@@ -45,6 +45,23 @@ func TestAPIGatewayRegionRouting(t *testing.T) {
 	}
 }
 
+func TestAPIExplicitGatewayOverridesRegionRouting(t *testing.T) {
+	for _, tc := range []struct {
+		requested, region, want string
+	}{
+		{"stripe", "RU", "stripe"},
+		{"stripe", "US", "stripe"},
+		{"dukpay", "RU", "dukpay"},
+		{"dukpay", "US", "dukpay"},
+		{"auto", "RU", "dukpay"},
+		{"auto", "US", "stripe"},
+	} {
+		if got := apiPaymentMethod(tc.requested, tc.region); got != tc.want {
+			t.Errorf("apiPaymentMethod(%q, %q) = %q, want %q", tc.requested, tc.region, got, tc.want)
+		}
+	}
+}
+
 func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	t.Helper()
 	ctx := context.Background()
@@ -68,7 +85,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		a.paymentAPIAuth(handler)(w, r)
 		return w
 	}
-	body := `{"request_id":"external-order-001","product":"Any website product","product_code":"arbitrary-product","email":"api-buyer@example.com","amount":"3.47","currency":"USD","region":"US"}`
+	body := `{"request_id":"external-order-001","product":"Any website product","product_code":"arbitrary-product","email":"api-buyer@example.com","amount":"3.47","currency":"USD","region":"RU"}`
 	// Website-style IDs are fixed tenant identities, including dots. They must
 	// pass authentication while still rejecting another tenant's credentials.
 	dotted := call("GET", "/api/v1/payments/0", "website-shadowgo.org", "", func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +105,8 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	if dottedRejected.Code != http.StatusUnauthorized {
 		t.Fatal("incorrect dotted client token was not rejected", dottedRejected.Code)
 	}
-	w := call("POST", "/api/v1/payments", "api-test-a", body, a.createPaymentAPI)
+	stripeHandler := a.withStripe("test", createPaymentAPIForProvider("stripe"))
+	w := call("POST", "/api/v1/payments/stripe", "api-test-a", body, stripeHandler)
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
@@ -105,7 +123,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || !reply.Success || reply.Data.Amount != "3.47" || reply.Data.Product != "Any website product" || reply.Data.URL == "" {
 		t.Fatalf("invalid create response: %s %v", w.Body.String(), err)
 	}
-	if reply.Data.Method != "stripe" || reply.Data.Region != "US" || !strings.HasPrefix(reply.Data.URL, "https://checkout.stripe.com/") {
+	if reply.Data.Method != "stripe" || reply.Data.Region != "RU" || !strings.HasPrefix(reply.Data.URL, "https://checkout.stripe.com/") {
 		t.Fatalf("API did not return the selected provider checkout: %s", w.Body.String())
 	}
 	id := reply.Data.ID
@@ -118,7 +136,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"country_code":"` + country + `"}`))}, nil
 	})}
-	w = call("POST", "/api/v1/payments", "api-test-a", body, a.createPaymentAPI)
+	w = call("POST", "/api/v1/payments/stripe", "api-test-a", body, stripeHandler)
 	if w.Code != 200 {
 		t.Fatal("retry failed", w.Code)
 	}
@@ -129,7 +147,7 @@ func testPaymentAPIDatabaseLifecycle(t *testing.T, a *app) {
 	if err := a.db.QueryRow("SELECT count(*) FROM orders WHERE api_client_id='api-test-a' AND external_checkout_id='external-order-001'").Scan(&count); err != nil || count != 1 {
 		t.Fatal("duplicate order created", err, count)
 	}
-	w = call("POST", "/api/v1/payments", "api-test-a", strings.Replace(body, "3.47", "3.48", 1), a.createPaymentAPI)
+	w = call("POST", "/api/v1/payments/stripe", "api-test-a", strings.Replace(body, "3.47", "3.48", 1), stripeHandler)
 	if w.Code != 409 {
 		t.Fatal("idempotency conflict not rejected", w.Code)
 	}

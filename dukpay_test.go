@@ -226,7 +226,7 @@ func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 	t.Helper()
 	oldGeo := paymentGeoClient
 	paymentGeoClient = &http.Client{Transport: refundTestTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"success":true,"country_code":"RU"}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"success":true,"country_code":"US"}`))}, nil
 	})}
 	defer func() { paymentGeoClient = oldGeo }()
 
@@ -272,14 +272,14 @@ func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 
 	body := `{"request_id":"dukpay-direct-api-order","product":"VPN Plan","product_code":"vpn-plan","email":"dukpay-api@example.com","amount":"2.99","currency":"USD","region":"US","client_ip":"8.8.8.8"}`
 	create := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/payments", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/payments/dukpay", strings.NewReader(body))
 		req = req.WithContext(context.WithValue(req.Context(), paymentAPIClientContext{}, paymentAPIClient{ID: "api-test-a"}))
 		w := httptest.NewRecorder()
-		a.createPaymentAPI(w, req)
+		createPaymentAPIForProvider("dukpay")(a, w, req)
 		return w
 	}
 	first := create()
-	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"payment_method":"dukpay"`) || !strings.Contains(first.Body.String(), `"region":"RU"`) || !strings.Contains(first.Body.String(), `"payment_url":"https://pay.dukpay.test/checkout/api-direct"`) || strings.Contains(first.Body.String(), "/pay/?key=") {
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"payment_method":"dukpay"`) || !strings.Contains(first.Body.String(), `"region":"US"`) || !strings.Contains(first.Body.String(), `"payment_url":"https://pay.dukpay.test/checkout/api-direct"`) || strings.Contains(first.Body.String(), "/pay/?key=") {
 		t.Fatalf("Russian payment did not return the direct DukPay checkout: %d %s", first.Code, first.Body.String())
 	}
 	var response struct {

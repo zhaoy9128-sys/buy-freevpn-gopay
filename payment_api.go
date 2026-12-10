@@ -22,6 +22,7 @@ type paymentAPIClient struct {
 	Active                           bool
 }
 type paymentAPIClientContext struct{}
+type paymentAPIProviderContext struct{}
 
 var apiClientRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$`)
 var apiRequestRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
@@ -51,6 +52,16 @@ func parseAPIAmount(raw string) (int64, error) {
 	return cents, nil
 }
 func apiMoney(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
+
+func apiPaymentMethod(requested, region string) string {
+	if requested == "stripe" || requested == "dukpay" {
+		return requested
+	}
+	if region == "RU" {
+		return "dukpay"
+	}
+	return "stripe"
+}
 
 func (a *app) paymentAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -110,9 +121,11 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	if body.Currency == "" {
 		body.Currency = "usd"
 	}
-	// Provider selection is automatic from the hosted buyer IP; website clients
-	// cannot force the Russian order onto Stripe or a non-Russian order to Dukpay.
-	body.Method = "auto"
+	provider, _ := r.Context().Value(paymentAPIProviderContext{}).(string)
+	if provider == "" {
+		provider = "auto"
+	}
+	body.Method = provider
 	regionInput, ipInput := strings.TrimSpace(body.Region), strings.TrimSpace(body.ClientIP)
 	body.Region = paymentRegion(regionInput)
 	body.ClientIP = publicPaymentIP(ipInput)
@@ -161,10 +174,7 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		if region == "" {
 			source = "unknown"
 		}
-		method = "stripe"
-		if region == "RU" {
-			method = "dukpay"
-		}
+		method = apiPaymentMethod(o.APIRequestedMethod, region)
 	}
 	if method == "dukpay" {
 		if o.Currency != "usd" && o.Currency != "rub" {
@@ -219,6 +229,13 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		o.ProviderURL = paymentURL
 	}
 	respond(w, 200, a.paymentAPIResponse(o, paymentURL))
+}
+
+func createPaymentAPIForProvider(provider string) func(*app, http.ResponseWriter, *http.Request) {
+	return func(a *app, w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), paymentAPIProviderContext{}, provider))
+		a.createPaymentAPI(w, r)
+	}
 }
 
 func validProviderURL(raw, method string) bool {

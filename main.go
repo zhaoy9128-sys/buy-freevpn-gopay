@@ -179,6 +179,8 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("test", (*app).createPaymentAPI)))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/stripe", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("stripe"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay"))))
 	mux.HandleFunc("GET "+a.prefix+"/api/v1/payments/{id}", a.paymentAPIAuth(a.getPaymentAPI))
 	mux.HandleFunc("GET "+a.prefix+"/pay/{$}", a.withStripe("order", (*app).hostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment-order", a.withStripe("start", (*app).startHostedAPIPayment))

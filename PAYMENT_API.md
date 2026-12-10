@@ -4,9 +4,11 @@
 
 ## 测试环境
 
-接口：`POST https://buy.freevpn.fyi/api/v1/payments`
+Stripe 接口：`POST https://buy.freevpn.fyi/api/v1/payments/stripe`
 
-所有订单使用测试环境，不会产生真实扣款。非俄区使用 Stripe 测试配置，俄区按支付站路由到 DukPay 测试通道；响应 `test_mode` 为 `true`。网站后端调用，不能从浏览器、App 或 URL 暴露 Token。
+DukPay 接口：`POST https://buy.freevpn.fyi/api/v1/payments/dukpay`
+
+所有订单使用测试环境，不会产生真实扣款。请求 `/stripe` 固定使用 Stripe 测试配置；请求 `/dukpay` 固定使用 DukPay 测试配置；响应 `test_mode` 为 `true`。网站后端调用，不能从浏览器、App 或 URL 暴露 Token。
 
 ```http
 X-Client-Id: website-shadowgo.org
@@ -18,7 +20,7 @@ Content-Type: application/json
 
 在支付后台打开「接口管理 → 新建客户端」，将对方域名（例如 `example.com`）填入 `X-Client-Id`，显示名称可自行填写。创建后点击「查看凭据 → 复制请求头」，将该网站的两行请求头交给对方后端。
 
-创建订单时，支付站会根据买家公网 IP 和国家代码确定通道，并在本接口响应中直接返回 Stripe 或 DukPay 收银台链接。网站把用户导航到 `data.payment_url`。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
+创建订单时，支付站会按接口路径直接向指定渠道创建付款，并在响应中返回 Stripe 或 DukPay 收银台链接。网站把用户导航到 `data.payment_url`，不会先进入支付站的商品详情或中间付款页。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
 
 ### 多个网站共用一个回调地址
 
@@ -47,11 +49,11 @@ Content-Type: application/json
 }
 ```
 
-必填 `request_id`、`email`、`amount`。`product` 和 `product_code` 可省略；商品可每单不同，不要求预先录入。金额为最终应付金额的十进制字符串，最多两位小数。`currency` 默认 USD。`region` 使用 ISO 国家二位码。为按买家所在地选择通道，建议同时传真实买家的公网 `client_ip` 和国家 `region`；俄区 DukPay 下单必须提供买家公网 `client_ip`。
+必填 `request_id`、`email`、`amount`。`product` 和 `product_code` 可省略；商品可每单不同，不要求预先录入。金额为最终应付金额的十进制字符串，最多两位小数。`currency` 默认 USD。`region` 使用 ISO 国家二位码。DukPay 下单必须提供买家真实公网 `client_ip`，建议只对俄罗斯买家使用 `/dukpay`。
 
 创建付款时，支付站优先根据网站提交的买家公网 `client_ip` 判断地区；识别失败或未提供 IP 时使用 `region`。支付站不会用网站服务器 IP 代替买家 IP。IP 地理查询使用 ipwho.is，可能存在查询失败或 VPN 影响地区判断的情况。
 
-路由固定由支付站执行：检测为俄罗斯（RU）走 Dukpay 测试通道，其他地区走 Stripe 测试通道。网站不能在请求中指定或覆盖支付通道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 payment.completed。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 目前对 BANK_CARD 和 SBP 测试下单均返回 2018（no channel is currently available），需收款方为商户开通俄罗斯通道；接口部署不代表通道已开通。
+`/stripe` 固定走 Stripe，`/dukpay` 固定走 DukPay。旧的 `POST /api/v1/payments` 自动路由入口暂时保留兼容，按地区选择渠道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 `payment.completed`。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 之前对 `BANK_CARD` 和 `SBP` 测试下单均返回 `2018`（no channel is currently available），需要收款方为商户开通俄罗斯通道；仅部署接口不能保证 DukPay 当前可以跳转付款。
 
 成功响应示例：
 
