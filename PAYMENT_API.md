@@ -4,6 +4,8 @@
 
 切换前先确认目标环境已配置。正式 DukPay 需要在支付站生成正式商户公钥，提交给 DukPay 后取得正式支付系统 URL、SecretID、平台 RSA 公钥和可选产品 ID。填回支付站并启用正式 DukPay。沙盒与正式资料独立保存。未配置的渠道会返回 503。
 
+DukPay 上游地址由支付站调用。沙盒为 `https://pre-payment.dukpay.com/public/merchant`，正式为 `https://prod-payment.dukpay.com/public/merchant`。官网继续调用 `buy.freevpn.fyi` 的对外 API，并使用各网站自己的客户端 ID 和 Token。需要固定走沙盒时，使用 `/go-pay/api/v1/…`。
+
 ## 1. 鉴权
 
 所有创建、查单和取消订阅请求都使用支付后台为该网站分配的凭据。Token 保存在网站后端。
@@ -22,16 +24,16 @@ Authorization: Bearer 支付后台生成的Token
 | `POST /api/v1/payments/stripe` | 固定返回 Stripe 收银台 |
 | `POST /api/v1/payments/dukpay` | 固定打开俄区 DukPay 方式选择页 |
 | `POST /api/v1/payments/dukpay/sbp` | 直达 SBP |
-| `POST /api/v1/payments/dukpay/sberpay` | 直达 SberPay |
+| `POST /api/v1/payments/dukpay/sberpay` | 直达 SberPay。当前沙盒通道不可用 |
 | `POST /api/v1/payments/dukpay/tinkoff-pay` | 直达 Tinkoff Pay |
 | `POST /api/v1/payments/dukpay/yoomoney` | 直达 YooMoney |
 | `POST /api/v1/payments/dukpay/dcb` | 直达 DCB 话费支付 |
 | `POST /api/v1/payments/dukpay/bank-card` | 直达银行卡 |
 
-俄区 SBP 直连测试示例
+俄区 YooMoney 直连测试示例
 
 ```http
-POST https://buy.freevpn.fyi/api/v1/payments/dukpay/sbp
+POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/yoomoney
 Content-Type: application/json
 X-Client-Id: 支付后台分配的客户端ID
 Authorization: Bearer 支付后台生成的Token
@@ -227,5 +229,5 @@ Idempotency-Key: 事件ID
 | 401 | 客户端 ID 或 Token 错误 |
 | 404 | 渠道、订单或订阅不存在，或不属于当前客户端 |
 | 409 | 同一请求 ID 参数发生变化，或已有同商品的订阅 |
-| 502 | 收款渠道暂未确认创建或取消。创建超时后使用原请求 ID 重试 |
+| 502 | 收款渠道暂未确认创建或取消。创建超时用原请求 ID 重试。DukPay 上游 2018 表示当前无可用通道，改用其他渠道时使用新请求 ID |
 | 503 | 支付配置或服务暂不可用 |
