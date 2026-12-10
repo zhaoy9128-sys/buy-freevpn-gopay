@@ -24,26 +24,7 @@
       {{else}}
         <form action="{{.Prefix}}/api/payment-order" method="post" data-checkout data-currency="{{upper .Order.Currency}}">
           <input type="hidden" name="key" value="{{.Key}}">
-          {{if .Channels}}
-            <fieldset class="dukpay-methods">
-              <legend>Payment method</legend>
-              {{range .Channels}}
-                <label>
-                  <input type="radio" name="dukpay_channel" value="{{.Code}}" {{if .Selected}}checked{{end}} {{if .Available}}required{{else}}disabled{{end}}>
-                  <span>{{.Name}}</span>
-                  {{if and (not .Available) (not $.ChannelLocked)}}<small>Outside amount limits</small>{{end}}
-                </label>
-              {{end}}
-            </fieldset>
-            <div data-dukpay-phone hidden>
-              <label for="dukpay-phone">Russian mobile number</label>
-              <input id="dukpay-phone" type="tel" name="dukpay_phone" autocomplete="tel" placeholder="+7 (9xx) xxx-xx-xx" maxlength="24" disabled>
-            </div>
-            {{if .ChannelLocked}}
-              <p class="sandbox-note">A payment method has already been selected for this order.</p>
-            {{end}}
-          {{end}}
-          <button class="primary" type="submit" {{if and .Channels (not .CanPay)}}disabled{{end}}><span data-button-label>Continue to secure payment</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="primary" type="submit"><span data-button-label>Continue to secure payment</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <p class="message" data-message role="status" aria-live="polite"></p>
           <p class="sandbox-note">Test mode · No real payment is collected.</p>
         </form>
@@ -78,3 +59,82 @@
 <button class="primary" {{if not .Ready}}disabled{{end}} type="submit"><span data-button-label>Continue to payment</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><p class="message" data-message role="status" aria-live="polite">{{if not .Ready}}Payments are being configured. Please check back shortly.{{end}}</p>{{if and .Ready .Sandbox}}<p class="sandbox-note">Test mode · No real payment is collected.</p>{{end}}<div class="powered-by">{{template "lock"}}<span>Secure checkout · <strong>Stripe{{if and .NSPKReady (not .Subscribe)}} / QR NSPK{{end}}</strong></span></div><p class="payment-help">Choose from the available payment methods on the next step.</p></form></section></div>{{if not $d.Shadow}}<footer class="checkout-footer"><span>{{$d.Brand}}</span><span>Secure payment. Clear confirmation.</span></footer>{{end}}</main></body></html>{{end}}
 {{define "receipt"}}{{template "head" .}}<body class="payment-page{{if isShadowGo .Order.Slug .Order.Name}} shadowgo-theme{{end}}"><main class="receipt-shell"><header class="checkout-header"><div class="brand-lockup">{{if .Order.Image}}<img src="{{.Order.Image}}" width="40" height="40" alt="">{{end}}<span>{{checkoutBrand .Order.Name}}<small>Payment confirmation</small></span></div></header><article class="payment-card receipt" data-receipt-status="{{.Order.Status}}" data-notify-reason="{{.NotifyReason}}" {{if eq .Order.Status "pending"}}data-wait{{end}} {{if and .Origin (eq .Order.Status "completed") .Order.Email}}data-payment-completed data-origin="{{.Origin}}" data-email="{{.Order.Email}}"{{end}}>
 {{if eq .Order.Status "completed"}}<div class="seal">{{template "check"}}</div><span class="eyebrow">PAYMENT CONFIRMED</span><h1>You're all set.</h1><p>Your payment was successful. Thank you for choosing {{checkoutBrand .Order.Name}}.</p>{{else if eq .Order.Status "failed"}}<div class="status-icon">{{template "lock"}}</div><h1>Payment not completed</h1><p>Check your payment provider before trying again.</p>{{else}}<div class="spinner" aria-hidden="true"></div><span class="eyebrow">CONFIRMING WITH YOUR PROVIDER</span><h1>Checking your payment.</h1><p>This page updates automatically when your provider confirms the result. Please do not pay again.</p>{{end}}<div class="receipt-order"><div class="product-heading">{{if .Order.Image}}<img src="{{.Order.Image}}" width="48" height="48" alt="">{{end}}<div><span class="eyebrow">ORDER #{{.Order.ID}}</span><h2>{{.Order.Name}}</h2></div></div><div class="summary-total"><span>{{if eq .Order.Status "completed"}}Amount paid{{else}}Order total{{end}}</span><strong>{{upper .Order.Currency}} {{money .Order.Amount}}</strong></div></div>{{if and .Order.FirstDiscount (not .Order.Renewal)}}<p class="receipt-email">First payment discount: {{.Order.FirstDiscount}}%. Renews at {{upper .Order.Currency}} {{money .Order.RecurringAmount}} · {{billingCycle .Order.Interval .Order.Period}}.</p>{{end}}{{if .Order.Email}}<p class="receipt-email">Purchase email <strong>{{.Order.Email}}</strong></p>{{end}}{{if and .Origin (eq .Order.Status "completed")}}<a class="primary return-link" href="{{.Origin}}">Return to website <span aria-hidden="true">↗</span></a>{{end}}<div class="powered-by">{{template "lock"}}<span>Secure payment powered by <strong>{{if eq .Order.Method "nspk"}}QR NSPK{{else if eq .Order.Method "dukpay"}}DukPay{{else}}stripe{{end}}</strong></span></div></article></main></body></html>{{end}}
+
+{{define "dukpay_checkout"}}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eff5ff">
+  <title>Оплата заказа · DukPay</title>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/dukpay-checkout-v1.css">
+  <script defer src="{{.Prefix}}/assets/ui-v9.js"></script>
+</head>
+<body class="dukpay-page">
+  <main class="dukpay-shell">
+    <div class="dukpay-header">
+      <div class="dukpay-wordmark"><span>{{template "lock"}}</span>Оплата заказа</div>
+      <span class="dukpay-mode">Тестовый режим</span>
+    </div>
+    <div class="dukpay-layout">
+      <section class="dukpay-summary" aria-labelledby="dukpay-amount">
+        <div class="dukpay-order">Заказ № {{.Order.ID}}</div>
+        <h1 id="dukpay-amount">{{money .Order.Amount}} <span>{{upper .Order.Currency}}</span></h1>
+        <div class="dukpay-summary-label">Сумма к оплате</div>
+        <div class="dukpay-item">
+          <strong>{{.Order.Name}}</strong>
+          <span>{{.Order.Email}}</span>
+        </div>
+      </section>
+      <section class="dukpay-panel" aria-labelledby="dukpay-title">
+        <h2 id="dukpay-title">Способ оплаты</h2>
+        {{if .Ready}}
+          <form action="{{.Prefix}}/api/payment-order" method="post" data-checkout data-busy-label="Открываем страницу оплаты…">
+            <input type="hidden" name="key" value="{{.Key}}">
+            <fieldset class="dukpay-method-grid">
+              <legend class="dukpay-visually-hidden">Выберите способ оплаты</legend>
+              {{range .Channels}}
+                <label class="dukpay-option">
+                  <input type="radio" name="dukpay_channel" value="{{.Code}}" {{if .Selected}}checked{{end}} {{if .Available}}required{{else}}disabled{{end}}>
+                  <span class="dukpay-logo dukpay-logo-{{.Slug}}" aria-hidden="true">{{template "dukpay_method_logo" .}}</span>
+                  <span class="dukpay-option-text">
+                    <strong>{{.Name}}</strong>
+                    <small>{{if and (not .Available) (not $.ChannelLocked)}}Недоступно для этой суммы{{else}}{{.Hint}}{{end}}</small>
+                  </span>
+                  <span class="dukpay-radio" aria-hidden="true"></span>
+                </label>
+              {{end}}
+            </fieldset>
+            <div class="dukpay-phone" data-dukpay-phone hidden>
+              <label for="dukpay-phone">Российский номер телефона</label>
+              <input id="dukpay-phone" type="tel" name="dukpay_phone" autocomplete="tel" placeholder="+7 (9xx) xxx-xx-xx" maxlength="24" disabled>
+            </div>
+            {{if .ChannelLocked}}<p class="dukpay-notice">Способ оплаты для этого заказа уже выбран.</p>{{end}}
+            <button class="dukpay-submit" type="submit" {{if not .CanPay}}disabled{{end}}>
+              <span data-button-label>Перейти к оплате</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <p class="dukpay-error" data-message role="status" aria-live="polite"></p>
+          </form>
+        {{else}}
+          <p class="dukpay-notice">Оплата временно недоступна.</p>
+        {{end}}
+        <footer class="dukpay-footer">{{template "lock"}} <span>Платёж через <strong>DukPay</strong> · Без реального списания</span></footer>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
+{{end}}
+
+
+{{define "dukpay_method_logo"}}
+  {{if eq .Slug "dcb"}}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 6h4m-3 12h2" stroke-linecap="round"/></svg>
+  {{else if eq .Slug "bank-card"}}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18m-14 5h4" stroke-linecap="round"/></svg>
+  {{else}}
+    <img src="{{.Prefix}}/assets/dukpay-logos/{{.Slug}}.png" width="27" height="27" alt="">
+  {{end}}
+{{end}}

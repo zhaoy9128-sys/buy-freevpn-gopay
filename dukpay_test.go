@@ -161,6 +161,7 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 		t.Fatal(e)
 	}
 	testDukPayHostedAPI(t, a, cfg, platform)
+	testExternalSubscriptionAPI(t, a, cfg, platform)
 	var id int64
 	key := token()
 	if e := a.db.QueryRow("INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,api_client_id,test_mode,payment_method) VALUES($1,'mock','DukPay test',125,'usd','web','mock@example.com','api-test-a',true,'dukpay') RETURNING id", key).Scan(&id); e != nil {

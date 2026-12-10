@@ -198,9 +198,6 @@ WHERE d.order_id=o.id AND o.test_mode AND NOT o.legacy AND d.destination='websit
 INSERT INTO product_syncs(product_id)
 SELECT id FROM products
 ON CONFLICT(product_id) DO NOTHING;
-INSERT INTO subscription_syncs(subscription_id)
-SELECT id FROM subscriptions WHERE cancel_at_period_end AND NOT legacy
-ON CONFLICT(subscription_id) DO NOTHING;
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS gateway_reference text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS nspk_payments (
@@ -264,3 +261,28 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS detected_region text NOT NULL DEFAUL
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS region_source text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS api_requested_method text NOT NULL DEFAULT 'auto';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_url text NOT NULL DEFAULT '';
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS api_input bytea;
+
+CREATE TABLE IF NOT EXISTS dukpay_subscriptions (
+    order_id bigint PRIMARY KEY REFERENCES orders(id),
+    account_id text UNIQUE,
+    provider_id text UNIQUE,
+    subscription_id bigint UNIQUE REFERENCES subscriptions(id),
+    payment_url text NOT NULL DEFAULT '',
+    account_requested boolean NOT NULL DEFAULT false,
+    subscription_requested boolean NOT NULL DEFAULT false,
+    last_result text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS dukpay_subscription_charges (
+    order_id bigint NOT NULL REFERENCES dukpay_subscriptions(order_id),
+    term_no integer NOT NULL,
+    provider_order text UNIQUE NOT NULL,
+    PRIMARY KEY(order_id,term_no)
+);
+
+
+INSERT INTO subscription_syncs(subscription_id)
+SELECT s.id FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
+WHERE s.cancel_at_period_end AND NOT s.legacy AND o.api_client_id IS NULL
+ON CONFLICT DO NOTHING;

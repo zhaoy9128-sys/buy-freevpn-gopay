@@ -386,17 +386,17 @@ func dukPayCheckoutURL(raw string) bool {
 }
 
 type dukPayChannel struct {
-	Code, Name     string
-	MinRUB, MaxRUB int64
+	Code, Slug, Name, Hint string
+	MinRUB, MaxRUB         int64
 }
 
 var dukPayChannels = [...]dukPayChannel{
-	{"SBP", "SBP Fast Payments", 10, 1000000},
-	{"SBER_PAY", "SberPay", 1, 500000},
-	{"TINKOFF_PAY", "Tinkoff Pay", 5, 600000},
-	{"YOOMONEY", "YooMoney", 1, 250000},
-	{"DCB", "Mobile carrier billing (DCB)", 10, 15000},
-	{"BANK_CARD", "Bank card", 5, 350000},
+	{"SBP", "sbp", "СБП", "Быстрый платёж по QR-коду", 10, 1000000},
+	{"SBER_PAY", "sberpay", "SberPay", "Через приложение СберБанк Онлайн", 1, 500000},
+	{"TINKOFF_PAY", "tinkoff-pay", "Tinkoff Pay", "Через приложение Т-Банка", 5, 600000},
+	{"YOOMONEY", "yoomoney", "ЮMoney", "Кошелёк ЮMoney", 1, 250000},
+	{"DCB", "dcb", "Со счёта телефона", "Оплата через мобильного оператора", 10, 15000},
+	{"BANK_CARD", "bank-card", "Банковская карта", "Оплата картой на странице банка", 5, 350000},
 }
 
 func (c dukPayChannel) allows(o order) bool {
@@ -604,7 +604,8 @@ func (a *app) dukpayWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reqKey, timestamp, api := r.Header.Get("X-DUKPAY-REQ-KEY"), r.Header.Get("X-DUKPAY-TIMESTAMP"), r.Header.Get("X-DUKPAY-API")
-	if reqKey == "" || api != "dukpay-callback" || r.Header.Get("callback-type") != "payment_order" || !dukPayVerify(cfg, reqKey, timestamp, api, body, r.Header.Get("X-DUKPAY-RESP-SIGN")) {
+	kind := r.Header.Get("callback-type")
+	if reqKey == "" || api != "dukpay-callback" || (kind != "payment_order" && kind != "subscription_order") || !dukPayVerify(cfg, reqKey, timestamp, api, body, r.Header.Get("X-DUKPAY-RESP-SIGN")) {
 		http.Error(w, "Invalid DukPay signature", 400)
 		return
 	}
@@ -616,6 +617,19 @@ func (a *app) dukpayWebhook(w http.ResponseWriter, r *http.Request) {
 	plain, err := dukPayDecrypt(cfg, reqKey, api, env)
 	if err != nil {
 		http.Error(w, "Invalid callback payload", 400)
+		return
+	}
+	if kind == "subscription_order" {
+		var charge dukPaySubscriptionCharge
+		if json.Unmarshal(plain, &charge) != nil {
+			http.Error(w, "Invalid callback fields", 400)
+			return
+		}
+		if err := a.applyDukPaySubscriptionCharge(r.Context(), charge); err != nil {
+			http.Error(w, "Callback not processed", 503)
+			return
+		}
+		respond(w, 200, map[string]int{"code": 0})
 		return
 	}
 	var data dukPayOrderData

@@ -164,7 +164,9 @@ type subscriptionSyncPayload struct {
 
 func enqueueSubscriptionSync(ctx context.Context, tx *sql.Tx, subscriptionID int64) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO subscription_syncs(subscription_id) VALUES($1)
+		INSERT INTO subscription_syncs(subscription_id)
+		SELECT s.id FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id
+		WHERE s.id=$1 AND o.api_client_id IS NULL
 		ON CONFLICT(subscription_id) DO UPDATE SET
 			version=subscription_syncs.version+1,
 			status='queued',attempts=0,next_at=now(),last_result='',updated_at=now()`, subscriptionID)

@@ -137,7 +137,7 @@
             <td>{{.Name}}</td><td>{{if eq $.View "refunds"}}{{if .MiddlewareBillingEmail}}{{.MiddlewareBillingEmail}}{{else}}—{{end}}{{if .Device}}<small>设备 ID {{.Device}}</small>{{end}}{{else if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "web"}}官网{{else if eq .Source "app"}}App{{else}}—{{end}}</small></td>
             <td class="nowrap">{{upper .Currency}} {{money .Amount}}{{if and .FirstDiscount (not .Renewal)}}<small>首期优惠 {{.FirstDiscount}}% · 续费 {{money .RecurringAmount}}</small>{{end}}</td><td>{{methodLabel .Method}}</td>
             <td class="nowrap">{{adminTime .CreatedAt}}{{if .Legacy}}<small>历史导入时间</small>{{end}}</td><td class="nowrap">{{adminTime .PaidAt}}</td>
-            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .Payment (or $.Prefix ""))}}</td>
+            <td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span>{{if not .APIClient}}{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .Payment (or $.Prefix ""))}}{{end}}</td>
           </tr>{{else}}<tr><td class="empty" colspan="8">{{if .Query}}没有找到匹配的订单。{{else}}暂无订单。{{end}}</td></tr>{{end}}</tbody></table>
         </div>
       {{template "pagination" .}}

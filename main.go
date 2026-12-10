@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +31,12 @@ var ui string
 
 //go:embed ui.css
 var css string
+
+//go:embed dukpay-checkout.css
+var dukPayCheckoutCSS string
+
+//go:embed dukpay-logos/*.png
+var dukPayLogos embed.FS
 
 //go:embed ui.js
 var js string
@@ -158,6 +164,16 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.js", asset("application/javascript; charset=UTF-8", controlsJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.css", asset("text/css; charset=UTF-8", controlsCSS))
+	for _, slug := range []string{"sbp", "sberpay", "tinkoff-pay", "yoomoney"} {
+		path := "dukpay-logos/" + slug + ".png"
+		logo, err := dukPayLogos.ReadFile(path)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mux.HandleFunc("GET "+a.prefix+"/assets/"+path, asset("image/png", string(logo)))
+	}
+	mux.HandleFunc("GET "+a.prefix+"/assets/dukpay-checkout-v1.css", asset("text/css; charset=UTF-8", dukPayCheckoutCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v9.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v8.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
@@ -183,7 +199,11 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("test", (*app).createPaymentAPI)))
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/stripe", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("stripe"))))
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay/{channel}", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay"))))
 	mux.HandleFunc("GET "+a.prefix+"/api/v1/payments/{id}", a.paymentAPIAuth(a.getPaymentAPI))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/stripe", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("stripe-subscription"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/dukpay", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay-subscription"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/{id}/cancel", a.paymentAPIAuth(a.withStripe("test", (*app).cancelPaymentAPISubscription)))
 	mux.HandleFunc("GET "+a.prefix+"/pay/{$}", a.withStripe("order", (*app).hostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment-order", a.withStripe("start", (*app).startHostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/dukpay/webhook", a.dukpayWebhook)
@@ -312,7 +332,7 @@ func (a *app) page(w http.ResponseWriter, name string, data map[string]any) {
 
 func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data map[string]any) {
 	data["Prefix"] = a.prefix
-	if name != "api_checkout" {
+	if name != "api_checkout" && name != "dukpay_checkout" {
 		data["Ready"] = a.ready()
 	}
 	data["Sandbox"] = a.isSandbox()

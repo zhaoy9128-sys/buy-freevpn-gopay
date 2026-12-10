@@ -54,6 +54,12 @@ func parseAPIAmount(raw string) (int64, error) {
 func apiMoney(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
 
 func apiPaymentMethod(requested, region string) string {
+	if requested == "stripe-subscription" {
+		return "stripe"
+	}
+	if requested == "dukpay-subscription" || strings.HasPrefix(requested, "dukpay/") {
+		return "dukpay"
+	}
 	if requested == "stripe" || requested == "dukpay" {
 		return requested
 	}
@@ -97,6 +103,11 @@ type paymentAPIRequest struct {
 	Method      string      `json:"payment_method"`
 	Region      string      `json:"region"`
 	ClientIP    string      `json:"client_ip"`
+	Phone       string      `json:"phone"`
+	DeviceOS    string      `json:"device_os"`
+	Interval    string      `json:"interval"`
+	Count       int         `json:"interval_count"`
+	DeviceID    string      `json:"device_id"`
 }
 
 func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
@@ -140,8 +151,99 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_payment", "Provide request_id, email, positive amount, currency and a valid region or client_ip")
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), `INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,external_checkout_id,test_mode,payment_method,api_client_id,buyer_region,buyer_ip,api_requested_method)
-		VALUES($1,$2,$3,$4,$5,'web',$6,$7,$8,'',$9,$10,$11,$12) ON CONFLICT(api_client_id,external_checkout_id,test_mode) WHERE api_client_id IS NOT NULL DO NOTHING`, token(), body.ProductCode, body.Product, amount, body.Currency, body.Email, body.RequestID, a.isSandbox(), c.ID, body.Region, body.ClientIP, body.Method)
+	interval, count := "", 0
+	if strings.HasSuffix(provider, "-subscription") {
+		interval, count = body.Interval, body.Count
+		if count == 0 {
+			count = 1
+		}
+		if !validAPIInterval(interval, count) {
+			apiError(w, 400, "invalid_interval", "Provide a supported subscription interval and positive interval_count")
+			return
+		}
+	} else if body.Interval != "" || body.Count != 0 {
+		apiError(w, 400, "invalid_interval", "Use the subscription endpoint for recurring payments")
+		return
+	}
+	if provider == "dukpay-subscription" {
+		if body.DeviceOS == "" {
+			body.DeviceOS = "Windows"
+		}
+		if body.Currency != "rub" || body.ClientIP == "" || !apiRequestRE.MatchString(body.DeviceID) || (body.DeviceOS != "" && body.DeviceOS != "Windows" && body.DeviceOS != "Android" && body.DeviceOS != "iOS") || body.Phone != "" {
+			apiError(w, 400, "invalid_dukpay_subscription", "DukPay subscriptions require RUB, client_ip and a valid device_id; device_os is optional")
+			return
+		}
+		if amount < 100 || amount > 25000000 || dukPaySubscriptionInterval(interval, count) == "" {
+			apiError(w, 400, "invalid_dukpay_subscription", "Provide a supported DukPay subscription interval and amount")
+			return
+		}
+	}
+	var direct dukPayChannel
+	var directProperties map[string]string
+	if channelSlug := r.PathValue("channel"); channelSlug != "" {
+		for _, channel := range dukPayChannels {
+			if channel.Slug == channelSlug {
+				direct = channel
+				break
+			}
+		}
+		if direct.Code == "" {
+			apiError(w, 404, "unknown_channel", "Unknown DukPay channel")
+			return
+		}
+		if body.ClientIP == "" {
+			apiError(w, 400, "buyer_ip_required", "client_ip is required for Russian DukPay payments")
+			return
+		}
+		if body.Currency != "usd" && body.Currency != "rub" {
+			apiError(w, 400, "unsupported_currency", "DukPay supports USD and RUB orders only")
+			return
+		}
+		if !direct.allows(order{Currency: body.Currency, Amount: amount}) {
+			apiError(w, 400, "amount_outside_channel_limits", "The amount is outside the selected payment method limits")
+			return
+		}
+		phone := ""
+		if direct.Code == "DCB" {
+			phone = dukPayMobileNumber(body.Phone)
+			if phone == "" {
+				apiError(w, 400, "invalid_phone", "Provide a Russian mobile number for carrier billing")
+				return
+			}
+		}
+		if (body.Phone != "" && direct.Code != "DCB") || (body.DeviceOS != "" && direct.Code != "TINKOFF_PAY") || body.DeviceID != "" {
+			apiError(w, 400, "invalid_channel_fields", "phone is for DCB and device_os is for Tinkoff Pay")
+			return
+		}
+		body.Phone = phone
+		directProperties = dukPayProperties(direct.Code, body.ClientIP, body.Product, "", phone)
+		if direct.Code == "TINKOFF_PAY" {
+			if body.DeviceOS == "" {
+				body.DeviceOS = "Windows"
+			}
+			switch body.DeviceOS {
+			case "Windows":
+			case "iOS", "Android":
+				directProperties["device"], directProperties["os"] = "mobile", body.DeviceOS
+			default:
+				apiError(w, 400, "invalid_device_os", "device_os must be Windows, Android or iOS")
+				return
+			}
+		}
+		body.Method = "dukpay/" + direct.Slug
+	} else if provider != "dukpay-subscription" && (body.Phone != "" || body.DeviceOS != "" || body.DeviceID != "") {
+		apiError(w, 400, "invalid_channel_fields", "Additional buyer details are only supported by the matching DukPay endpoint")
+		return
+	}
+	err = a.reservePaymentAPI(r.Context(), c.ID, body, amount, interval, count)
+	if errors.Is(err, errAPIPaymentInputChanged) {
+		apiError(w, 409, "idempotency_conflict", "This request_id already uses different payment details")
+		return
+	}
+	if errors.Is(err, errAPISubscriptionExists) {
+		apiError(w, 409, "subscription_exists", "A subscription for this buyer and product already exists")
+		return
+	}
 	if err != nil {
 		apiError(w, 503, "storage_unavailable", "Unable to reserve payment")
 		return
@@ -151,7 +253,7 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 503, "storage_unavailable", "Unable to load payment")
 		return
 	}
-	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region || o.ClientIP != body.ClientIP {
+	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region || o.ClientIP != body.ClientIP || o.Period != interval || o.Interval != count || o.Device != body.DeviceID {
 		apiError(w, 409, "idempotency_conflict", "This request_id already uses different payment details")
 		return
 	}
@@ -202,6 +304,25 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	o, err = scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE id=$1", claimed))
 	if err != nil {
 		apiError(w, 503, "storage_unavailable", "Unable to load payment")
+		return
+	}
+	if direct.Code != "" || provider == "dukpay-subscription" {
+		cfg, err := a.loadDukPayConfig(r.Context())
+		if err != nil {
+			apiError(w, 503, "not_configured", "DukPay test payments are not configured")
+			return
+		}
+		var link string
+		if provider == "dukpay-subscription" {
+			link, err = a.createDukPaySubscription(r.Context(), o, body.DeviceOS, cfg)
+		} else {
+			link, err = a.openDukPay(r.Context(), o, direct.Code, directProperties, cfg)
+		}
+		if err != nil {
+			apiError(w, 502, "provider_unavailable", "Unable to initialize the DukPay channel; retry with the same request_id")
+			return
+		}
+		respond(w, 200, a.paymentAPIResponse(o, link))
 		return
 	}
 	if method == "dukpay" {
@@ -277,6 +398,10 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Payment is closed", 409)
 		return
 	}
+	if o.APIRequestedMethod == "dukpay-subscription" || strings.HasPrefix(o.APIRequestedMethod, "dukpay/") {
+		http.NotFound(w, r)
+		return
+	}
 	region, _, source := resolvePaymentRegion(r.Context(), r, o)
 	if o.Method == "" {
 		if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method='' AND (detected_region IS DISTINCT FROM $2 OR region_source IS DISTINCT FROM $3)", o.ID, region, source); err != nil {
@@ -307,8 +432,8 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		type channelOption struct {
-			Code, Name          string
-			Available, Selected bool
+			Code, Slug, Name, Hint, Prefix string
+			Available, Selected            bool
 		}
 		options := make([]channelOption, 0, len(dukPayChannels))
 		canPay := false
@@ -316,7 +441,7 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			available := channel.allows(o) && (selected == "" || selected == channel.Code)
 			canPay = canPay || available
 			options = append(options, channelOption{
-				Code: channel.Code, Name: channel.Name, Selected: selected == channel.Code,
+				Code: channel.Code, Slug: channel.Slug, Name: channel.Name, Hint: channel.Hint, Prefix: a.prefix, Selected: selected == channel.Code,
 				Available: available,
 			})
 		}
@@ -327,6 +452,10 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		data["ProviderName"] = "DukPay test checkout"
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if method == "dukpay" {
+		a.page(w, "dukpay_checkout", data)
+		return
+	}
 	a.page(w, "api_checkout", data)
 }
 
@@ -350,6 +479,10 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.Status != "pending" {
 		http.Error(w, "Payment is closed", 409)
+		return
+	}
+	if o.APIRequestedMethod == "dukpay-subscription" || strings.HasPrefix(o.APIRequestedMethod, "dukpay/") {
+		http.NotFound(w, r)
 		return
 	}
 	region, ip, source := resolvePaymentRegion(r.Context(), r, o)
@@ -445,7 +578,11 @@ func (a *app) paymentAPIResponse(o order, link string) map[string]any {
 	if method == "" {
 		method = "auto"
 	}
-	return map[string]any{"success": true, "data": map[string]any{"id": o.ID, "request_id": o.ExternalID, "product": o.Name, "product_code": o.Slug, "email": o.Email, "amount": apiMoney(o.Amount), "currency": strings.ToUpper(o.Currency), "payment_method": method, "region": o.DetectedRegion, "status": o.Status, "paid": o.Status == "completed", "test_mode": o.TestMode, "payment_url": link, "receipt_url": a.receiptURL(o.Key), "transaction_id": o.Payment, "paid_at": paidAt}}
+	requestID := o.ExternalID
+	if o.Renewal && strings.HasPrefix(requestID, "~") {
+		requestID, _, _ = strings.Cut(strings.TrimPrefix(requestID, "~"), "|")
+	}
+	return map[string]any{"success": true, "data": map[string]any{"id": o.ID, "request_id": requestID, "product": o.Name, "product_code": o.Slug, "email": o.Email, "amount": apiMoney(o.Amount), "currency": strings.ToUpper(o.Currency), "payment_method": method, "region": o.DetectedRegion, "status": o.Status, "paid": o.Status == "completed", "test_mode": o.TestMode, "payment_url": link, "receipt_url": a.receiptURL(o.Key), "transaction_id": o.Payment, "paid_at": paidAt, "is_subscription": o.Period != "", "is_renewal": o.Renewal, "subscription_id": o.SubscriptionID}}
 }
 
 func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +606,19 @@ func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		link = a.receiptURL(o.Key)
 	} else if o.Status == "pending" {
 		link = o.ProviderURL
-		if o.Method == "dukpay" {
+		if o.APIRequestedMethod == "dukpay-subscription" {
+			err := a.db.QueryRowContext(r.Context(), "SELECT payment_url FROM dukpay_subscriptions WHERE order_id=$1", o.ID).Scan(&link)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				apiError(w, 503, "storage_unavailable", "Unable to load checkout link")
+				return
+			}
+		} else if strings.HasPrefix(o.APIRequestedMethod, "dukpay/") {
+			err := a.db.QueryRowContext(r.Context(), "SELECT payment_url FROM dukpay_payments WHERE order_id=$1", o.ID).Scan(&link)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				apiError(w, 503, "storage_unavailable", "Unable to load checkout link")
+				return
+			}
+		} else if o.Method == "dukpay" {
 			link = a.dukPayPaymentURL(o)
 		}
 	}

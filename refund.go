@@ -60,7 +60,7 @@ func (a *app) refundOrder(ctx context.Context, rawID string) (order, error) {
 		return order{}, sql.ErrNoRows
 	}
 	return scanOrder(a.db.QueryRowContext(ctx, "SELECT "+orderFields+" "+paidOrders+
-		" AND NOT "+subscriptionPurchaseSQL+" AND left(stripe_payment,3)='pi_' AND id=$1 AND ($2 OR test_mode)", id, a.prefix == ""))
+		" AND api_client_id IS NULL AND NOT "+subscriptionPurchaseSQL+" AND left(stripe_payment,3)='pi_' AND id=$1 AND ($2 OR test_mode)", id, a.prefix == ""))
 }
 
 func (a *app) refundStripe(ctx context.Context, test bool) (*app, error) {

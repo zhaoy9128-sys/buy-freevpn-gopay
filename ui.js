@@ -42,7 +42,8 @@ if (checkout) {
     button.disabled = true;
     const label = button.querySelector('[data-button-label]');
     button.setAttribute('aria-busy', 'true');
-    label.textContent = 'Opening secure payment…';
+    const idleLabel = label.textContent;
+    label.textContent = checkout.dataset.busyLabel || 'Opening secure payment…';
     message.textContent = '';
     try {
       const response = await fetch(checkout.action, {
@@ -55,7 +56,7 @@ if (checkout) {
       location.assign(url);
     } catch (error) {
       message.textContent = error.message || 'Could not open payment. Please try again.';
-      label.textContent = 'Continue to payment';
+      label.textContent = checkout.dataset.busyLabel ? idleLabel : 'Continue to payment';
       button.removeAttribute('aria-busy');
       button.disabled = false;
     }
