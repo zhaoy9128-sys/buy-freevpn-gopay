@@ -636,6 +636,19 @@ func (a *app) dukPayWebhookURL(test bool) string {
 	return a.base + a.prefix + path
 }
 
+// DukPay can serialize amounts with trailing fractional zeros (e.g. 100.000000).
+// Keep the exact minor-unit comparison and reject any nonzero sub-cent amount.
+func parseDukPayAmount(raw string) (int64, error) {
+	whole, fraction, hasFraction := strings.Cut(raw, ".")
+	if hasFraction && len(fraction) > 2 {
+		if strings.Trim(fraction[2:], "0") != "" {
+			return 0, errors.New("DukPay amount has nonzero sub-cent precision")
+		}
+		raw = whole + "." + fraction[:2]
+	}
+	return parseAPIAmount(raw)
+}
+
 func (a *app) openDukPay(ctx context.Context, o order, channel string, properties map[string]string, cfg dukPayConfig) (string, error) {
 	if o.TestMode == cfg.Live || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
 		return "", errors.New("DukPay requires a USD/RUB API order for this environment")
@@ -678,7 +691,7 @@ func (a *app) openDukPay(ctx context.Context, o order, channel string, propertie
 		return "", errors.New("invalid DukPay order response")
 	}
 	var attrs dukPayCreateAttrs
-	amount, amountErr := parseAPIAmount(result.OrderAmount.String())
+	amount, amountErr := parseDukPayAmount(result.OrderAmount.String())
 	if json.Unmarshal(result.ChannelAttrs, &attrs) != nil || result.OrderNo == "" || (result.BusinessNo != "" && result.BusinessNo != businessNo) || amountErr != nil || amount != o.Amount || strings.ToLower(result.Currency) != o.Currency || result.Status != "init" || !dukPayCheckoutURL(attrs.CheckoutURL) {
 		return "", errors.New("DukPay order response did not match the request")
 	}
@@ -736,7 +749,7 @@ func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData, test 
 	if err != nil {
 		return err
 	}
-	amount, e := parseAPIAmount(data.OrderAmount.String())
+	amount, e := parseDukPayAmount(data.OrderAmount.String())
 	if e != nil || o.Method != "dukpay" || amount != o.Amount || strings.ToLower(data.Currency) != o.Currency || (savedOrder.String != "" && savedOrder.String != dukPayScopedID(test, data.OrderNo)) {
 		return errors.New("DukPay payment does not match the saved order")
 	}
@@ -866,7 +879,7 @@ func (a *app) runDukPayChecks() {
 		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id,o.test_mode FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('creating','init','unknown') AND d.next_check<=now() AND o.status='pending' AND ($1 OR o.test_mode) ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no,n.test_mode`, a.prefix == "").Scan(&business, &test)
 		if err == nil {
 			if e := a.confirmDukPay(ctx, business, test); e != nil {
-				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result=CASE WHEN last_result='' THEN 'DukPay status query failed' ELSE last_result END,next_check=now()+interval '60 seconds' WHERE business_no=$1", business)
+				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result=CASE WHEN status='init' OR last_result='' THEN $2 ELSE last_result END,next_check=now()+interval '60 seconds' WHERE business_no=$1", business, "DukPay status could not be confirmed")
 			}
 		}
 		cancel()

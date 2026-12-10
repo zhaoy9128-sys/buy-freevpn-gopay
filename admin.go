@@ -112,7 +112,7 @@ func adminMethodLabel(method string) string {
 	case "nspk":
 		return "QR NSPK"
 	case "dukpay":
-		return "DukPay（测试）"
+		return "DukPay"
 	case "stripe":
 		return "Stripe"
 	case "stripe_alipay":

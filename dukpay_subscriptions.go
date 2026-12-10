@@ -141,7 +141,7 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 		return nil
 	}
 	term, termErr := strconv.Atoi(charge.Term.String())
-	amount, amountErr := parseAPIAmount(charge.Amount.String())
+	amount, amountErr := parseDukPayAmount(charge.Amount.String())
 	end, timeErr := time.ParseInLocation("2006-01-02 15:04:05", charge.PeriodEnd, time.FixedZone("UTC+8", 8*3600))
 	if termErr != nil || term < 1 || amountErr != nil || timeErr != nil || charge.AccountID == "" || charge.SubscriptionID == "" || charge.OrderNo == "" {
 		return errors.New("invalid DukPay subscription charge")

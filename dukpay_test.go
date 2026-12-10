@@ -171,7 +171,7 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 	if _, e := a.db.Exec("INSERT INTO dukpay_payments(order_id,business_no,status) VALUES($1,$2,'unknown')", id, business); e != nil {
 		t.Fatal(e)
 	}
-	incoming := dukPayOrderData{OrderNo: "mock-provider-1", BusinessNo: business, Status: "success", Currency: "USD", OrderAmount: "1.25"}
+	incoming := dukPayOrderData{OrderNo: "mock-provider-1", BusinessNo: business, Status: "success", Currency: "USD", OrderAmount: "1.250000"}
 	notify := func(data dukPayOrderData, tamper bool) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(data)
 		reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
@@ -197,7 +197,7 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 		t.Fatal("tampered callback accepted", w.Code)
 	}
 	mismatch := incoming
-	mismatch.OrderAmount = "1.26"
+	mismatch.OrderAmount = "1.250001"
 	if w := notify(mismatch, false); w.Code != 503 {
 		t.Fatal("mismatching payment accepted", w.Code)
 	}

@@ -34,3 +34,20 @@ func TestDukPayDCBPhone(t *testing.T) {
 		t.Error("phone leaked to a channel that does not require it")
 	}
 }
+
+func TestDukPayAmountPrecision(t *testing.T) {
+	for raw, want := range map[string]int64{"100.000000": 10000, "1.250000": 125, "0.010000": 1, "100": 10000, "100.0": 10000} {
+		got, err := parseDukPayAmount(raw)
+		if err != nil || got != want {
+			t.Errorf("parseDukPayAmount(%q) = %d, %v; want %d", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"100.000001", "100.001000", "0.000000", "-100.000000", "1e2", "100.00x000"} {
+		if _, err := parseDukPayAmount(raw); err == nil {
+			t.Errorf("accepted invalid amount %q", raw)
+		}
+	}
+	if _, err := parseAPIAmount("100.000000"); err == nil {
+		t.Error("public API validation should still reject more than two decimal places")
+	}
+}

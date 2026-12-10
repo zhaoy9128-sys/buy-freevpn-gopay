@@ -121,7 +121,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	if readID(create("dukpay", dukBody)) != dukOrder || creates != 2 {
 		t.Fatal("DukPay retry created another subscription")
 	}
-	charge := dukPaySubscriptionCharge{AccountID: "duk-sandbox-account", SubscriptionID: "duk-sandbox-subscription", OrderNo: "duk-first-term", Amount: "100.00", Currency: "RUB", Term: "1", Status: "success", PeriodEnd: "2027-01-10 08:00:00"}
+	charge := dukPaySubscriptionCharge{AccountID: "duk-sandbox-account", SubscriptionID: "duk-sandbox-subscription", OrderNo: "duk-first-term", Amount: "100.000000", Currency: "RUB", Term: "1", Status: "success", PeriodEnd: "2027-01-10 08:00:00"}
 	if err := a.applyDukPaySubscriptionCharge(ctx, charge, true); err != nil {
 		t.Fatal(err)
 	}
