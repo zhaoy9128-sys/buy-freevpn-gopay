@@ -204,31 +204,36 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 503, "storage_unavailable", "Unable to load payment")
 		return
 	}
-	var paymentURL string
 	if method == "dukpay" {
-		cfg, configErr := a.loadDukPayConfig(r.Context())
-		if configErr != nil {
-			apiError(w, 503, "not_configured", "DukPay test payments are not configured")
-			return
+		if !dukPayCheckoutURL(o.ProviderURL) {
+			if _, err := a.loadDukPayConfig(r.Context()); err != nil {
+				apiError(w, 503, "not_configured", "DukPay test payments are not configured")
+				return
+			}
 		}
-		paymentURL, err = a.openDukPay(r.Context(), o, buyerIP, cfg)
-	} else {
-		var session stripeSession
-		session, err = a.checkoutSession(r.Context(), o)
-		paymentURL = session.URL
+		respond(w, 200, a.paymentAPIResponse(o, a.dukPayPaymentURL(o)))
+		return
 	}
-	if err != nil || !validProviderURL(paymentURL, method) {
+	session, err := a.checkoutSession(r.Context(), o)
+	if err != nil || !validProviderURL(session.URL, method) {
 		apiError(w, 502, "provider_unavailable", "Unable to initialize the payment provider; retry with the same request_id")
 		return
 	}
-	if method == "dukpay" {
-		if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET provider_url=$2 WHERE id=$1 AND status='pending'", o.ID, paymentURL); err != nil {
-			apiError(w, 503, "storage_unavailable", "Unable to save provider checkout")
-			return
-		}
-		o.ProviderURL = paymentURL
+	respond(w, 200, a.paymentAPIResponse(o, session.URL))
+}
+
+func (a *app) dukPayPaymentURL(o order) string {
+	if dukPayCheckoutURL(o.ProviderURL) {
+		return o.ProviderURL
 	}
-	respond(w, 200, a.paymentAPIResponse(o, paymentURL))
+	return a.base + a.prefix + "/pay/?key=" + url.QueryEscape(o.Key)
+}
+
+func hostedPaymentMethod(o order, region string) string {
+	if o.Method != "" {
+		return o.Method
+	}
+	return apiPaymentMethod(o.APIRequestedMethod, region)
 }
 
 func createPaymentAPIForProvider(provider string) func(*app, http.ResponseWriter, *http.Request) {
@@ -268,24 +273,61 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, a.receiptURL(o.Key), 303)
 		return
 	}
-	region, _, source := resolvePaymentRegion(r.Context(), r, o)
-	o.DetectedRegion, o.RegionSource = region, source
-	if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method='' AND (detected_region IS DISTINCT FROM $2 OR region_source IS DISTINCT FROM $3)", o.ID, region, source); err != nil {
-		http.Error(w, "Payment unavailable", 503)
+	if o.Status != "pending" {
+		http.Error(w, "Payment is closed", 409)
 		return
 	}
-	method := "stripe"
-	providerName := "Stripe test checkout"
-	if region == "RU" {
-		method = "dukpay"
-		providerName = "Dukpay test checkout"
+	region, _, source := resolvePaymentRegion(r.Context(), r, o)
+	if o.Method == "" {
+		if _, err = a.db.ExecContext(r.Context(), "UPDATE orders SET detected_region=$2,region_source=$3 WHERE id=$1 AND payment_method='' AND (detected_region IS DISTINCT FROM $2 OR region_source IS DISTINCT FROM $3)", o.ID, region, source); err != nil {
+			http.Error(w, "Payment unavailable", 503)
+			return
+		}
 	}
-	// Route is server-selected. Browser fields cannot switch regions or providers.
+	method := hostedPaymentMethod(o, region)
 	ready := method == "stripe" && a.ready()
+	data := map[string]any{"Order": o, "Key": key, "Region": region, "Method": method, "ProviderName": "Stripe test checkout", "Ready": ready}
 	if method == "dukpay" {
-		ready = a.dukpayReady(true)
+		if !o.TestMode {
+			http.Error(w, "DukPay is available in test mode only", 409)
+			return
+		}
+		if dukPayCheckoutURL(o.ProviderURL) {
+			http.Redirect(w, r, o.ProviderURL, 303)
+			return
+		}
+		var selected, link string
+		err = a.db.QueryRowContext(r.Context(), "SELECT channel,payment_url FROM dukpay_payments WHERE order_id=$1", o.ID).Scan(&selected, &link)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Payment unavailable", 503)
+			return
+		}
+		if dukPayCheckoutURL(link) {
+			http.Redirect(w, r, link, 303)
+			return
+		}
+		type channelOption struct {
+			Code, Name          string
+			Available, Selected bool
+		}
+		options := make([]channelOption, 0, len(dukPayChannels))
+		canPay := false
+		for _, channel := range dukPayChannels {
+			available := channel.allows(o) && (selected == "" || selected == channel.Code)
+			canPay = canPay || available
+			options = append(options, channelOption{
+				Code: channel.Code, Name: channel.Name, Selected: selected == channel.Code,
+				Available: available,
+			})
+		}
+		data["Ready"] = a.dukpayReady(o.TestMode)
+		data["Channels"] = options
+		data["CanPay"] = canPay
+		data["ChannelLocked"] = selected != ""
+		data["ProviderName"] = "DukPay test checkout"
 	}
-	a.page(w, "api_checkout", map[string]any{"Order": o, "Key": key, "Region": region, "RegionSource": source, "Method": method, "ProviderName": providerName, "Ready": ready, "Sandbox": true})
+	w.Header().Set("Cache-Control", "no-store")
+	a.page(w, "api_checkout", data)
 }
 
 func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
@@ -311,32 +353,56 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	region, ip, source := resolvePaymentRegion(r.Context(), r, o)
-	method := "stripe"
-	if region == "RU" {
-		method = "dukpay"
-	}
+	method := hostedPaymentMethod(o, region)
 	if method == "dukpay" {
-		cfg, configErr := a.loadDukPayConfig(r.Context())
-		if configErr != nil {
-			http.Error(w, "DukPay test configuration is incomplete", 503)
+		if !o.TestMode {
+			http.Error(w, "DukPay is available in test mode only", 409)
 			return
 		}
-		if ip == "" {
+		if dukPayCheckoutURL(o.ProviderURL) {
+			respond(w, 200, map[string]string{"url": o.ProviderURL})
+			return
+		}
+		channel := r.PostForm.Get("dukpay_channel")
+		available := false
+		for _, option := range dukPayChannels {
+			if option.Code == channel {
+				available = option.allows(o)
+				break
+			}
+		}
+		if !available {
+			http.Error(w, "Select a payment method available for this amount", 400)
+			return
+		}
+		if o.ClientIP != "" {
 			ip = o.ClientIP
 		}
 		if ip == "" {
 			http.Error(w, "Buyer IP is required for Russian payments", 400)
 			return
 		}
-		var claimed int64
-		err = a.db.QueryRowContext(r.Context(), "UPDATE orders SET payment_method='dukpay',detected_region=$2,region_source=$3 WHERE id=$1 AND status='pending' AND (payment_method IN ('','dukpay')) RETURNING id", o.ID, region, source).Scan(&claimed)
+		cfg, err := a.loadDukPayConfig(r.Context())
 		if err != nil {
+			http.Error(w, "DukPay test configuration is incomplete", 503)
+			return
+		}
+		result, err := a.db.ExecContext(r.Context(), "UPDATE orders SET payment_method='dukpay',detected_region=$2,region_source=$3 WHERE id=$1 AND status='pending' AND payment_method IN ('','dukpay')", o.ID, region, source)
+		if err != nil {
+			http.Error(w, "Payment unavailable", 503)
+			return
+		}
+		if count, _ := result.RowsAffected(); count != 1 {
 			http.Error(w, "Payment already initialized; reopen checkout", 409)
 			return
 		}
-		link, e := a.openDukPay(r.Context(), o, ip, cfg)
-		if e != nil {
-			http.Error(w, "Unable to initialize DukPay test payment; please retry the same order", 502)
+		link, err := a.openDukPay(r.Context(), o, ip, channel, cfg)
+		if errors.Is(err, errDukPayChannelLocked) {
+			http.Error(w, "A payment method is already set for this order. Reopen this checkout to continue.", 409)
+			return
+		}
+		if err != nil {
+			http.Error(w, "DukPay could not open the checkout. Reopen this order to check its status before trying again.", 502)
 			return
 		}
 		respond(w, 200, map[string]string{"url": link})
@@ -394,6 +460,9 @@ func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		link = a.receiptURL(o.Key)
 	} else if o.Status == "pending" {
 		link = o.ProviderURL
+		if o.Method == "dukpay" {
+			link = a.dukPayPaymentURL(o)
+		}
 	}
 	respond(w, 200, a.paymentAPIResponse(o, link))
 }

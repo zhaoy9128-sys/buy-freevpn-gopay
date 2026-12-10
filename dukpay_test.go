@@ -160,7 +160,7 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 	if _, e := a.db.Exec("INSERT INTO dukpay_test_settings(id,secret_id,merchant_private_key,platform_public_key,enabled) VALUES(true,$1,$2,$3,true)", sid, pr, pu); e != nil {
 		t.Fatal(e)
 	}
-	testDukPayDirectAPI(t, a, cfg, platform)
+	testDukPayHostedAPI(t, a, cfg, platform)
 	var id int64
 	key := token()
 	if e := a.db.QueryRow("INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,api_client_id,test_mode,payment_method) VALUES($1,'mock','DukPay test',125,'usd','web','mock@example.com','api-test-a',true,'dukpay') RETURNING id", key).Scan(&id); e != nil {
@@ -222,7 +222,7 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 	}
 }
 
-func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.PrivateKey) {
+func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.PrivateKey) {
 	t.Helper()
 	oldGeo := paymentGeoClient
 	paymentGeoClient = &http.Client{Transport: refundTestTransport(func(*http.Request) (*http.Response, error) {
@@ -248,17 +248,17 @@ func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		if json.Unmarshal(body, &envelope) != nil {
 			t.Fatal("invalid DukPay request envelope")
 		}
-		plain, err := dukPayDecrypt(cfg, requestKey, "orderCreateV2", envelope)
+		plain, err := dukPayDecrypt(reverse, requestKey, "orderCreateV2", envelope)
 		if err != nil {
 			t.Fatal("DukPay request could not be decrypted", err)
 		}
 		var orderRequest struct {
-			BusinessNo, Currency, OrderAmount string
+			BusinessNo, Currency, OrderAmount, PaymentMethod string
 		}
-		if json.Unmarshal(plain, &orderRequest) != nil || orderRequest.Currency != "USD" || orderRequest.OrderAmount != "2.99" {
+		if json.Unmarshal(plain, &orderRequest) != nil || orderRequest.Currency != "RUB" || orderRequest.OrderAmount != "100.00" || orderRequest.PaymentMethod != "SBP" {
 			t.Fatalf("unexpected DukPay order request: %s", plain)
 		}
-		providerResponse := []byte(`{"orderNo":"provider-api-direct","businessNo":"` + orderRequest.BusinessNo + `","currency":"USD","orderAmount":"2.99","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/checkout/api-direct"}}`)
+		providerResponse := []byte(`{"orderNo":"provider-api-direct","businessNo":"` + orderRequest.BusinessNo + `","currency":"RUB","orderAmount":"100.00","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/checkout/api-direct"}}`)
 		_, encrypted, err := a.dukPayEncrypt(reverse, requestKey, "orderCreateV2", providerResponse)
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +270,7 @@ func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 	})}
 	defer func() { a.hc = oldClient }()
 
-	body := `{"request_id":"dukpay-direct-api-order","product":"VPN Plan","product_code":"vpn-plan","email":"dukpay-api@example.com","amount":"2.99","currency":"USD","region":"US","client_ip":"8.8.8.8"}`
+	body := `{"request_id":"dukpay-direct-api-order","product":"VPN Plan","product_code":"vpn-plan","email":"dukpay-api@example.com","amount":"100.00","currency":"RUB","region":"US","client_ip":"8.8.8.8"}`
 	create := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/payments/dukpay", strings.NewReader(body))
 		req = req.WithContext(context.WithValue(req.Context(), paymentAPIClientContext{}, paymentAPIClient{ID: "api-test-a"}))
@@ -279,27 +279,89 @@ func testDukPayDirectAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.P
 		return w
 	}
 	first := create()
-	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"payment_method":"dukpay"`) || !strings.Contains(first.Body.String(), `"region":"US"`) || !strings.Contains(first.Body.String(), `"payment_url":"https://pay.dukpay.test/checkout/api-direct"`) || strings.Contains(first.Body.String(), "/pay/?key=") {
-		t.Fatalf("Russian payment did not return the direct DukPay checkout: %d %s", first.Code, first.Body.String())
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"payment_method":"dukpay"`) || !strings.Contains(first.Body.String(), `"region":"US"`) || providerCalls != 0 {
+		t.Fatalf("DukPay did not reserve an order: %d %s", first.Code, first.Body.String())
 	}
 	var response struct {
 		Data struct {
-			ID int64 `json:"id"`
+			ID  int64  `json:"id"`
+			URL string `json:"payment_url"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(first.Body.Bytes(), &response); err != nil || response.Data.ID == 0 {
-		t.Fatalf("invalid direct DukPay API response: %s %v", first.Body.String(), err)
+	if err := json.Unmarshal(first.Body.Bytes(), &response); err != nil || response.Data.ID == 0 || !strings.HasPrefix(response.Data.URL, a.base+"/pay/?key=") {
+		t.Fatalf("expected hosted checkout: %s %v", first.Body.String(), err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/payments/"+strconv.FormatInt(response.Data.ID, 10), nil)
-	request.SetPathValue("id", strconv.FormatInt(response.Data.ID, 10))
-	request = request.WithContext(context.WithValue(request.Context(), paymentAPIClientContext{}, paymentAPIClient{ID: "api-test-a"}))
-	query := httptest.NewRecorder()
-	a.getPaymentAPI(query, request)
-	if query.Code != http.StatusOK || !strings.Contains(query.Body.String(), `"payment_url":"https://pay.dukpay.test/checkout/api-direct"`) || strings.Contains(query.Body.String(), "/pay/?key=") {
-		t.Fatalf("DukPay status query did not return the direct provider checkout: %d %s", query.Code, query.Body.String())
+	key := strings.TrimPrefix(response.Data.URL, a.base+"/pay/?key=")
+	query := func() *httptest.ResponseRecorder {
+		id := strconv.FormatInt(response.Data.ID, 10)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/payments/"+id, nil)
+		request.SetPathValue("id", id)
+		request = request.WithContext(context.WithValue(request.Context(), paymentAPIClientContext{}, paymentAPIClient{ID: "api-test-a"}))
+		w := httptest.NewRecorder()
+		a.getPaymentAPI(w, request)
+		return w
 	}
-	second := create()
-	if second.Code != http.StatusOK || second.Body.String() != first.Body.String() || providerCalls != 1 {
-		t.Fatalf("DukPay retry did not reuse the same checkout: %d calls=%d body=%s", second.Code, providerCalls, second.Body.String())
+	if w := query(); w.Code != http.StatusOK || w.Body.String() != first.Body.String() {
+		t.Fatalf("query did not return hosted checkout: %d %s", w.Code, w.Body.String())
+	}
+	page := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		a.hostedAPIPayment(w, httptest.NewRequest(http.MethodGet, response.Data.URL, nil))
+		return w
+	}
+	w := page()
+	for _, code := range []string{"SBP", "SBER_PAY", "TINKOFF_PAY", "YOOMONEY", "DCB", "BANK_CARD"} {
+		if !strings.Contains(w.Body.String(), `value="`+code+`"`) {
+			t.Errorf("checkout missing %s", code)
+		}
+	}
+	if w.Code != http.StatusOK || providerCalls != 0 {
+		t.Fatalf("showing checkout called provider: %d calls=%d", w.Code, providerCalls)
+	}
+	start := func(channel string) *httptest.ResponseRecorder {
+		form := "key=" + key + "&dukpay_channel=" + channel
+		req := httptest.NewRequest(http.MethodPost, "/api/payment-order", strings.NewReader(form))
+		req.Header.Set("Origin", a.base)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		a.startHostedAPIPayment(w, req)
+		return w
+	}
+	if w = start("INVALID"); w.Code != http.StatusBadRequest || providerCalls != 0 {
+		t.Fatalf("invalid method created provider checkout: %d", w.Code)
+	}
+	const providerURL = "https://pay.dukpay.test/checkout/api-direct"
+	for range 2 {
+		if w = start("SBP"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), providerURL) || providerCalls != 1 {
+			t.Fatalf("payment did not reuse checkout: %d calls=%d %s", w.Code, providerCalls, w.Body.String())
+		}
+	}
+	if w = start("YOOMONEY"); w.Code != http.StatusConflict || providerCalls != 1 {
+		t.Fatalf("changing method created a second checkout: %d", w.Code)
+	}
+	if w = page(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != providerURL {
+		t.Fatalf("reopening checkout did not resume selected provider: %d", w.Code)
+	}
+	if w = create(); w.Code != http.StatusOK || w.Body.String() != first.Body.String() || providerCalls != 1 {
+		t.Fatalf("retry created a different order: %d calls=%d %s", w.Code, providerCalls, w.Body.String())
+	}
+	if _, err := a.db.Exec("UPDATE orders SET provider_url=$2 WHERE id=$1", response.Data.ID, providerURL); err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []*httptest.ResponseRecorder{create(), query()} {
+		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), providerURL) {
+			t.Fatalf("existing direct checkout stopped working: %d %s", result.Code, result.Body.String())
+		}
+	}
+}
+
+func TestDukPayChannelRUBLimits(t *testing.T) {
+	for _, channel := range dukPayChannels {
+		if channel.allows(order{Currency: "rub", Amount: channel.MinRUB*100 - 1}) ||
+			!channel.allows(order{Currency: "rub", Amount: channel.MinRUB * 100}) ||
+			!channel.allows(order{Currency: "rub", Amount: channel.MaxRUB * 100}) ||
+			channel.allows(order{Currency: "rub", Amount: channel.MaxRUB*100 + 1}) {
+			t.Errorf("%s did not enforce RUB limits", channel.Code)
+		}
 	}
 }

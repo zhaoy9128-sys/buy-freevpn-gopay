@@ -1,6 +1,6 @@
 # 外部网站支付接口（测试版）
 
-外部网站后端调用接口创建订单，支付站直接向 Stripe 或 DukPay 创建收银台。网站将返回的 `data.payment_url` 直接打开即可，不会先进入支付站的商品详情或中间付款页。无需预先在支付站建商品；网站可按每笔订单提交商品名称和最终金额。
+外部网站后端调用接口创建订单，网站打开返回的 `data.payment_url`。Stripe 直接进入 Stripe 收银台，DukPay 先打开支付方式选择页，买家选好后进入对应的 DukPay 收银台。无需预先在支付站建商品；网站可按每笔订单提交商品名称和最终金额。
 
 ## 测试环境
 
@@ -20,7 +20,7 @@ Content-Type: application/json
 
 在支付后台打开「接口管理 → 新建客户端」，将对方域名（例如 `example.com`）填入 `X-Client-Id`，显示名称可自行填写。创建后点击「查看凭据 → 复制请求头」，将该网站的两行请求头交给对方后端。
 
-创建订单时，支付站会按接口路径直接向指定渠道创建付款，并在响应中返回 Stripe 或 DukPay 收银台链接。网站把用户导航到 `data.payment_url`，不会先进入支付站的商品详情或中间付款页。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
+创建订单后，网站把用户导航到 `data.payment_url`。DukPay 选择页显示 SBP、SberPay、Tinkoff Pay、YooMoney、DCB 和银行卡。RUB 订单按各方式的金额限制禁用超限选项。收银台是否可用由 DukPay 沙盒商户的渠道配置决定。Stripe 沙盒应向支付站的 `POST https://buy.freevpn.fyi/stripe/webhook` 发送 `checkout.session.completed`，异步方式付款成功时发送 `checkout.session.async_payment_succeeded`。在 Stripe 沙盒配置该地址，并在支付后台「支付设置」保存对应的沙盒签名密钥。网站使用 `GET /api/v1/payments/{id}` 查询，收到 `paid: true` 后确认付款成功。
 
 ### 多个网站共用一个回调地址
 
@@ -53,7 +53,7 @@ Content-Type: application/json
 
 创建付款时，支付站优先根据网站提交的买家公网 `client_ip` 判断地区；识别失败或未提供 IP 时使用 `region`。支付站不会用网站服务器 IP 代替买家 IP。IP 地理查询使用 ipwho.is，可能存在查询失败或 VPN 影响地区判断的情况。
 
-`/stripe` 固定走 Stripe，`/dukpay` 固定走 DukPay。旧的 `POST /api/v1/payments` 自动路由入口暂时保留兼容，按地区选择渠道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 `payment.completed`。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 之前对 `BANK_CARD` 和 `SBP` 测试下单均返回 `2018`（no channel is currently available），需要收款方为商户开通俄罗斯通道；仅部署接口不能保证 DukPay 当前可以跳转付款。
+`/stripe` 固定走 Stripe，`/dukpay` 固定走 DukPay。旧的 `POST /api/v1/payments` 自动路由入口暂时保留兼容，按地区选择渠道。DukPay 测试配置在支付后台 → 支付设置 → DukPay。回调地址为 https://buy.freevpn.fyi/dukpay/webhook；回调会验签、解密并核对订单、金额、币种，确认成功后发 `payment.completed`。签名错误或数据不匹配不会入账。下单响应不明确时只查原订单，不自动重复创建。DukPay 返回 `2018` 表示当前没有可用收款通道，请联系 DukPay 核实商户和所选方式的开通状态。
 
 成功响应示例：
 
@@ -81,13 +81,13 @@ Content-Type: application/json
 }
 ```
 
-网站保存返回的 `id`，并将用户直接跳转到 `payment_url`。Stripe 响应链接域名为 `checkout.stripe.com`；俄区成功创建时返回 DukPay 提供的 HTTPS 收银台链接，且 `payment_method` 为 `dukpay`。重复提交相同 `request_id` 会复用原订单和渠道收银台，查单时待付款订单也返回该收银台链接。只有支付站收到并核验支付机构确认后，状态才会成为 `completed` / `paid=true`。测试环境不代表真实收款。
+网站保存返回的 `id`，并将用户直接跳转到 `payment_url`。Stripe 响应链接域名为 `checkout.stripe.com`；DukPay 新订单的链接为 `https://buy.freevpn.fyi/pay/?key=…`，且 `payment_method` 为 `dukpay`。重复提交相同 `request_id` 会复用原订单和链接。待付款时查单也会返回该链接，买家选定渠道后可从同一个链接继续付款。只有支付站收到并核验支付机构确认后，状态才会成为 `completed` / `paid=true`。测试环境不代表真实收款。
 
 ## 幂等、查询和付款通知
 
 每笔新订单使用新的 `request_id`；创建超时重试必须沿用原值。可改用 `Idempotency-Key` 请求头。相同 ID 配不同邮箱、商品或金额会返回 HTTP 409。
 
-查询：`GET https://buy.freevpn.fyi/api/v1/payments/{id}`，带相同鉴权头。每个客户端只能读取自己的订单。付款成功后支付站根据订单环境向该客户端配置的对应回调地址发送 `payment.completed` 通知；网站校验 Token、客户端 ID 和订单金额后按 `event_id` 去重，处理成功返回 HTTP 200：`{"success":true}`。失败通知会自动重试。也可查询订单确认状态。
+查询时用创建响应的数字 `data.id`，带相同鉴权头。例如 `GET https://buy.freevpn.fyi/api/v1/payments/10000100`。每个客户端只能读取自己的订单。付款成功后支付站根据订单环境向该客户端配置的对应回调地址发送 `payment.completed` 通知；网站校验 Token、客户端 ID 和订单金额后按 `event_id` 去重，处理成功返回 HTTP 200：`{"success":true}`。失败通知会自动重试。也可查询订单确认状态。
 
 回调接收地址由网站后端提供一个已经部署的 HTTPS 接口，然后填入支付后台对应客户端的回调字段；多个客户端可以填写同一个地址。该地址不是 Stripe Webhook，也不是浏览器成功跳转页面。
 

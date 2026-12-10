@@ -160,6 +160,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.css", asset("text/css; charset=UTF-8", controlsCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v6.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v6.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/shadowgo-checkout.css", asset("text/css; charset=UTF-8", shadowGoCSS))

@@ -254,6 +254,7 @@ CREATE TABLE IF NOT EXISTS dukpay_payments (
     next_check timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE dukpay_payments ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'BANK_CARD';
 CREATE INDEX IF NOT EXISTS dukpay_payments_pending ON dukpay_payments(next_check) WHERE status IN ('creating','init','unknown');
 
 ALTER TABLE payment_api_clients ADD COLUMN IF NOT EXISTS test_callback text NOT NULL DEFAULT '';

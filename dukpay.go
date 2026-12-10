@@ -385,21 +385,44 @@ func dukPayCheckoutURL(raw string) bool {
 	return e == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && (u.Port() == "" || u.Port() == "443")
 }
 
-func (a *app) openDukPay(ctx context.Context, o order, ip string, cfg dukPayConfig) (string, error) {
+type dukPayChannel struct {
+	Code, Name     string
+	MinRUB, MaxRUB int64
+}
+
+var dukPayChannels = [...]dukPayChannel{
+	{"SBP", "SBP Fast Payments", 10, 1000000},
+	{"SBER_PAY", "SberPay", 1, 500000},
+	{"TINKOFF_PAY", "Tinkoff Pay", 5, 600000},
+	{"YOOMONEY", "YooMoney", 1, 250000},
+	{"DCB", "Mobile carrier billing (DCB)", 10, 15000},
+	{"BANK_CARD", "Bank card", 5, 350000},
+}
+
+func (c dukPayChannel) allows(o order) bool {
+	return o.Currency != "rub" || (o.Amount >= c.MinRUB*100 && o.Amount <= c.MaxRUB*100)
+}
+
+var errDukPayChannelLocked = errors.New("DukPay channel already selected")
+
+func (a *app) openDukPay(ctx context.Context, o order, ip, channel string, cfg dukPayConfig) (string, error) {
 	if !o.TestMode || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
 		return "", errors.New("DukPay requires a USD/RUB test API order")
 	}
 	businessNo := "GP" + strconv.FormatInt(o.ID, 10)
-	res, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_payments(order_id,business_no,status) VALUES($1,$2,'creating') ON CONFLICT(order_id) DO NOTHING", o.ID, businessNo)
+	res, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_payments(order_id,business_no,status,channel,next_check) VALUES($1,$2,'creating',$3,now()+interval '30 seconds') ON CONFLICT(order_id) DO NOTHING", o.ID, businessNo, channel)
 	if err != nil {
 		return "", err
 	}
 	inserted, _ := res.RowsAffected()
-	var state, payURL string
-	if err = a.db.QueryRowContext(ctx, "SELECT status,payment_url FROM dukpay_payments WHERE order_id=$1", o.ID).Scan(&state, &payURL); err != nil {
+	var savedChannel, payURL string
+	if err = a.db.QueryRowContext(ctx, "SELECT channel,payment_url FROM dukpay_payments WHERE order_id=$1", o.ID).Scan(&savedChannel, &payURL); err != nil {
 		return "", err
 	}
-	if payURL != "" && dukPayCheckoutURL(payURL) {
+	if savedChannel != channel {
+		return "", errDukPayChannelLocked
+	}
+	if dukPayCheckoutURL(payURL) {
 		return payURL, nil
 	}
 	if inserted == 0 {
@@ -413,10 +436,10 @@ func (a *app) openDukPay(ctx context.Context, o order, ip string, cfg dukPayConf
 	defer func() {
 		a.db.ExecContext(context.Background(), "UPDATE dukpay_payments SET status='unknown',next_check=now()+interval '15 seconds' WHERE order_id=$1 AND status='creating'", o.ID)
 	}()
-	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": "BANK_CARD", "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.base + a.prefix + "/dukpay/webhook", "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": map[string]string{"clientIp": ip, "device": "pc", "description": o.Name}}
+	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.base + a.prefix + "/dukpay/webhook", "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": map[string]string{"clientIp": ip, "device": "pc", "description": o.Name}}
 	response, _, _, err := a.dukPayCall(ctx, cfg, "orderCreateV2", plain)
 	if err != nil {
-		a.db.ExecContext(ctx, "UPDATE dukpay_payments SET status='unknown',last_result=$2,next_check=now()+interval '15 seconds',updated_at=now() WHERE order_id=$1", o.ID, err.Error())
+		a.db.ExecContext(ctx, "UPDATE dukpay_payments SET status='unknown',last_result=$2,next_check=now()+interval '15 seconds',updated_at=now() WHERE order_id=$1 AND status='creating'", o.ID, err.Error())
 		return "", err
 	}
 	var result dukPayOrderData
@@ -590,7 +613,7 @@ func (a *app) runDukPayChecks() {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 		var business string
-		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('init','unknown') AND d.next_check<=now() AND o.status='pending' AND o.test_mode ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no`).Scan(&business)
+		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('creating','init','unknown') AND d.next_check<=now() AND o.status='pending' AND o.test_mode ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no`).Scan(&business)
 		if err == nil {
 			if e := a.confirmDukPay(ctx, business); e != nil {
 				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result='DukPay status query failed',next_check=now()+interval '60 seconds' WHERE business_no=$1", business)
