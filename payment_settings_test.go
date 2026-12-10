@@ -48,7 +48,7 @@ func TestSettingsRenderDoesNotExposeSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
-	if strings.Contains(html, "sensitive") || strings.Count(html, "<section ") != 1 || !strings.Contains(html, `name="secret_key"`) {
+	if strings.Contains(html, "sensitive") || strings.Count(html, `id="payments"`) != 1 || !strings.Contains(html, `type="password" name="secret_key"`) {
 		t.Fatal("unsafe or missing settings form")
 	}
 }

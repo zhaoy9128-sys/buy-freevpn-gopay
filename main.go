@@ -56,6 +56,9 @@ var overviewHTML string
 //go:embed console.css
 var consoleCSS string
 
+//go:embed payment-settings.css
+var paymentSettingsCSS string
+
 //go:embed console.js
 var consoleJS string
 
@@ -186,6 +189,8 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/payment-settings-v1.css", asset("text/css; charset=UTF-8", paymentSettingsCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v11.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))

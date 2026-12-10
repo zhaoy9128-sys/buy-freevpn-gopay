@@ -163,6 +163,7 @@ func (a *app) loadDukPayConfig(ctx context.Context, test, requireEnabled bool) (
 type dukPaySettingsView struct {
 	Mode, Endpoint, WebhookURL, ProductID, MerchantPublic string
 	Enabled, Ready                                        bool
+	SecretSaved, PrivateSaved, PlatformSaved              bool
 }
 
 func (a *app) dukPaySettingsViews(ctx context.Context) []dukPaySettingsView {
@@ -174,21 +175,27 @@ func (a *app) dukPaySettingsViews(ctx context.Context) []dukPaySettingsView {
 		if test {
 			view.Endpoint = dukPayTestEndpoint
 		}
-		var private []byte
-		err := a.db.QueryRowContext(ctx, "SELECT "+endpointSQL+",product_id,enabled,merchant_private_key FROM "+table+" WHERE id=true").Scan(&view.Endpoint, &view.ProductID, &view.Enabled, &private)
+		var sid, private, public []byte
+		err := a.db.QueryRowContext(ctx, "SELECT "+endpointSQL+",product_id,enabled,secret_id,merchant_private_key,platform_public_key FROM "+table+" WHERE id=true").Scan(&view.Endpoint, &view.ProductID, &view.Enabled, &sid, &private, &public)
+		if err != nil {
+			views = append(views, view)
+			continue
+		}
+		label := "dukpay-" + mode + ":"
+		sidValue, _ := openSetting(sid, label+"secret-id")
+		privateValue, _ := openSetting(private, label+"merchant-private")
+		publicValue, _ := openSetting(public, label+"platform-public")
+		view.SecretSaved = sidValue != ""
+		view.PrivateSaved = privateValue != ""
+		view.PlatformSaved = publicValue != ""
 		if err == nil && view.Enabled {
 			_, err = a.loadDukPayConfig(ctx, test, true)
 			view.Ready = err == nil
 		}
-		if !test && len(private) > 0 {
-			raw, err := openSetting(private, "dukpay-live:merchant-private")
-			if err == nil {
-				key, err := decodeDukPayPrivate(raw)
-				if err == nil {
-					der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-					if err == nil {
-						view.MerchantPublic = base64.StdEncoding.EncodeToString(der)
-					}
+		if !test && view.PrivateSaved {
+			if key, err := decodeDukPayPrivate(privateValue); err == nil {
+				if der, err := x509.MarshalPKIXPublicKey(&key.PublicKey); err == nil {
+					view.MerchantPublic = base64.StdEncoding.EncodeToString(der)
 				}
 			}
 		}

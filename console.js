@@ -298,3 +298,24 @@ if (apiCredentials && typeof apiCredentials.showModal === 'function') {
     }
   });
 }
+const paymentSettings = document.querySelector('.payment-settings');
+if (paymentSettings) {
+  const feedback = paymentSettings.querySelector('[data-payment-copy-feedback]');
+  let dismiss;
+  paymentSettings.addEventListener('click', async event => {
+    const button = event.target.closest('[data-payment-copy]');
+    if (!button) return;
+    const field = document.getElementById(button.dataset.paymentCopy);
+    if (!field) return;
+    clearTimeout(dismiss);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      feedback.textContent = '已复制';
+    } catch (_) {
+      field.focus();
+      field.select();
+      feedback.textContent = '已选中文本，请手动复制';
+    }
+    dismiss = setTimeout(() => { feedback.textContent = ''; }, 2800);
+  });
+}

@@ -6,7 +6,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
   <link rel="stylesheet" href="{{.Prefix}}/assets/console-v10.css">
-  <script defer src="{{.Prefix}}/assets/console-v10.js"></script>
+  {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v1.css">{{end}}
+  <script defer src="{{.Prefix}}/assets/console-v11.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -90,58 +91,135 @@
 
       {{if eq .View "api_clients"}}{{template "api-clients" .}}{{end}}
       {{if eq .View "payments"}}
-<section class="panel" id="payments">
- <div class="panel-heading"><div><h1>支付设置</h1><p>切换新订单环境，分别管理 Stripe 和 DukPay 的沙盒与正式配置。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
- <div class="panel-body">
- <a class="button" href="{{.Prefix}}/admin/?view=api_clients">管理网站接口凭据</a>
- <div class="settings-card"><h2>QR NSPK · 银行支付</h2><p>{{if .NSPKConfigured}}商户密钥已在服务器配置{{else}}尚未配置商户密钥{{end}}。正式环境的全部 USD/RUB 单次购买共用此通道；订阅使用 Stripe。付款链接追加 payment_method=nspk 即可默认选择。</p><p>回调地址：{{.NSPKWebhookURL}}。退款 API 尚未提供，QR NSPK 订单需在收款方后台办理退款，不能使用 Stripe 退款入口。</p></div>
- {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
- <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
- <p class="settings-help">对外 API 当前为{{if eq .APIPaymentMode "live"}}正式环境{{else}}沙盒测试{{end}}。点击切换后，Stripe 和 DukPay 的新订单使用所选环境。已有订单的查单、回调、续费和取消沿用原环境。/go-pay/ 链接使用沙盒。</p>
- {{range .DukPaySettings}}
- <div class="settings-card" id="dukpay-{{.Mode}}">
-  <h2>DukPay · {{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2>
-  <p>{{if .Ready}}配置已启用{{else if .Enabled}}配置不完整{{else}}通道未启用{{end}}</p>
-  {{if eq .Mode "live"}}
-   {{if .MerchantPublic}}
-   <label>商户公钥<textarea rows="4" readonly aria-label="DukPay 正式商户公钥">{{.MerchantPublic}}</textarea><small>复制到 DukPay 正式后台的「商户公钥」，提交后领取正式 API 地址、SecretID 和平台 RSA 公钥。配对私钥已加密保存在支付站。</small></label>
-   {{else}}
-   <form action="{{$.Prefix}}/admin/dukpay" method="post">
-    <input type="hidden" name="mode" value="live"><input type="hidden" name="action" value="generate_merchant_key">
-    <button class="button" type="submit">生成正式商户公钥</button>
-   </form>
-   {{end}}
-  {{end}}
-  <form class="field-grid" action="{{$.Prefix}}/admin/dukpay" method="post" autocomplete="off">
-   <input type="hidden" name="mode" value="{{.Mode}}">
-   <label>支付系统 URL<input name="endpoint" type="url" value="{{.Endpoint}}" maxlength="300" {{if eq .Mode "test"}}readonly{{else}}placeholder="粘贴 DukPay 正式后台提供的地址"{{end}}></label>
-   <label>Webhook 回调地址<input value="{{.WebhookURL}}" readonly></label>
-   <label>SecretID<input name="secret_id" type="password" autocomplete="new-password" placeholder="留空保留已保存内容" maxlength="128"></label>
-   <label>DukPay 产品 ID（选填）<input name="product_id" value="{{.ProductID}}" maxlength="128" placeholder="需要时填写 X-PRODUCT-ID"></label>
-   <label>商户 RSA 私钥<textarea name="merchant_private_key" rows="3" placeholder="留空保留已保存私钥；仅在自备商户密钥时填写"></textarea></label>
-   <label>DukPay 平台 RSA 公钥<textarea name="platform_public_key" rows="3" placeholder="DukPay 提供的公钥，留空保留原值"></textarea></label>
-   <label class="checkbox"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}>启用该环境的 DukPay 通道</label>
-   <button class="button" type="submit">保存 DukPay {{if eq .Mode "live"}}正式{{else}}沙盒{{end}}配置</button>
-  </form>
- </div>
- {{end}}
- <form class="settings-card field-grid" method="post" action="{{.Prefix}}/admin/payments">
-  <h2>沙盒测试权益</h2><input type="hidden" name="action" value="test_entitlements">
-  <label>允许中台为沙盒付款开通测试权益<select name="allow_test_entitlements"><option value="0" {{if not .AllowTestEntitlements}}selected{{end}}>关闭 · 只记录沙盒订单</option><option value="1" {{if .AllowTestEntitlements}}selected{{end}}>开启 · 请求开通测试权益</option></select></label>
-  <p class="settings-help">默认关闭。仅影响保存后新创建的沙盒订单；续费和取消通知沿用首期订单设置，历史订单不会自动重推。开启后仍保留 test_mode=true，并发送 allow_test_entitlements=true。中台需支持该字段；请使用专门的测试账号。正式付款、官网回传和沙盒退款隔离保持原有规则。</p>
-  <button class="button" type="submit">保存测试权益设置</button>
- </form>
- {{range .StripeSettings}}
- <form class="settings-card field-grid" method="post" action="{{$.Prefix}}/admin/payments" autocomplete="off">
-  <h2>{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2><input type="hidden" name="mode" value="{{.Mode}}"><input type="hidden" name="action" value="save">
-  <label>Secret Key<input type="password" name="secret_key" placeholder="{{.KeyMask}}" maxlength="512" autocomplete="new-password"><small>{{if eq .Mode "live"}}sk_live_{{else}}sk_test_{{end}} 开头；留空保留原密钥。</small></label>
-  <label>Webhook 签名密钥<input type="password" name="webhook_secret" placeholder="{{.WebhookMask}}" maxlength="512" autocomplete="new-password"><small>whsec_ 开头；在 Stripe 的 Webhook 端点中获取。留空保留原值。</small></label>
-  <label>Publishable Key（选填）<input name="publishable_key" value="{{.Publishable}}" maxlength="512" autocomplete="off"><small>当前使用 Stripe 托管结账，无需此项也能付款。</small></label>
-  <label>Webhook 通知地址<input value="{{.WebhookURL}}" readonly><small>两个环境分别在 Stripe 配置此地址及相应签名密钥。</small></label>
-  <p class="settings-help">监听：checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.async_payment_failed、checkout.session.expired、invoice.paid、customer.subscription.updated、customer.subscription.deleted、refund.created、refund.updated、refund.failed。</p>
-  <button class="button" type="submit">保存{{if eq .Mode "live"}}正式{{else}}沙盒{{end}}密钥</button>
- </form>{{end}}
- </div>
+<section class="payment-settings" id="payments">
+  <header class="payments-heading">
+    <div><h1>支付设置</h1><p>管理支付渠道、收款环境和回调地址。</p></div>
+    <a class="button" href="{{.Prefix}}/admin/?view=api_clients">网站接口凭据</a>
+  </header>
+
+  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
+
+  <section class="payments-environment" aria-labelledby="environment-heading">
+    <div class="payments-environment-main">
+      <h2 id="environment-heading">收款环境</h2>
+      <p>切换后，Stripe 和 DukPay 的新订单使用所选环境。已有订单继续使用原环境，<code>/go-pay/</code> 固定走沙盒。</p>
+      <dl class="payments-mode-list">
+        <div><dt>商品付款</dt><dd class="payments-status {{if eq .PaymentMode "live"}}status-live{{else}}status-test{{end}}">{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</dd></div>
+        <div><dt>对外 API</dt><dd class="payments-status {{if eq .APIPaymentMode "live"}}status-live{{else}}status-test{{end}}">{{if eq .APIPaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</dd></div>
+      </dl>
+    </div>
+    <form class="payments-switch" method="post" action="{{.Prefix}}/admin/payments">
+      <input type="hidden" name="action" value="switch">
+      <label for="payments-environment-select">新订单环境</label>
+      <select id="payments-environment-select" name="mode">
+        <option value="test" {{if eq .APIPaymentMode "test"}}selected{{end}}>沙盒测试</option>
+        <option value="live" {{if eq .APIPaymentMode "live"}}selected{{end}}>正式收款</option>
+      </select>
+      <button class="button primary" type="submit">切换环境</button>
+    </form>
+  </section>
+
+  <nav class="payments-nav" aria-label="支付设置导航">
+    <a href="#dukpay-settings">DukPay</a><a href="#stripe-settings">Stripe</a><a href="#other-payment-settings">其他设置</a>
+  </nav>
+
+  <section class="payments-group" id="dukpay-settings" aria-labelledby="dukpay-settings-title">
+    <header><h2 id="dukpay-settings-title">DukPay</h2><p>俄罗斯本地支付</p></header>
+    <div class="payments-grid">
+      {{range .DukPaySettings}}
+      <section class="payments-card" id="dukpay-{{.Mode}}" aria-labelledby="dukpay-title-{{.Mode}}">
+        <div class="payments-card-header">
+          <h3 id="dukpay-title-{{.Mode}}">{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h3>
+          <span class="payments-status {{if .Ready}}status-live{{else}}status-neutral{{end}}">{{if .Ready}}已配置并启用{{else if .Enabled}}配置不完整{{else}}未启用{{end}}</span>
+        </div>
+        {{if eq .Mode "live"}}
+          {{if .MerchantPublic}}
+          <details class="payments-details">
+            <summary>商户公钥</summary>
+            <div class="payments-detail-body">
+              <label class="payments-field-label" for="dukpay-merchant-public">提交给 DukPay 的正式商户公钥</label>
+              <textarea id="dukpay-merchant-public" class="payments-key" rows="4" readonly>{{.MerchantPublic}}</textarea>
+              <button class="button" type="button" data-payment-copy="dukpay-merchant-public">复制商户公钥</button>
+            </div>
+          </details>
+          {{else}}
+          <form class="payments-generate" action="{{$.Prefix}}/admin/dukpay" method="post">
+            <input type="hidden" name="mode" value="live"><input type="hidden" name="action" value="generate_merchant_key">
+            <button class="button" type="submit">生成正式商户公钥</button>
+          </form>
+          {{end}}
+        {{end}}
+        <form class="payments-fields" action="{{$.Prefix}}/admin/dukpay" method="post" autocomplete="off">
+          <input type="hidden" name="mode" value="{{.Mode}}">
+          <label class="payments-full">支付系统 URL<input name="endpoint" type="url" value="{{.Endpoint}}" maxlength="300" {{if eq .Mode "test"}}readonly{{else}}placeholder="DukPay 正式支付地址"{{end}}></label>
+          <div class="payments-full">
+            <label class="payments-field-label" for="dukpay-webhook-{{.Mode}}">Webhook 回调地址</label>
+            <div class="payments-copy"><input id="dukpay-webhook-{{.Mode}}" value="{{.WebhookURL}}" readonly><button class="button" type="button" data-payment-copy="dukpay-webhook-{{.Mode}}">复制</button></div>
+          </div>
+          <label>SecretID<input name="secret_id" type="password" autocomplete="new-password" placeholder="{{if .SecretSaved}}已保存，留空保留{{else}}输入 SecretID{{end}}" maxlength="128"></label>
+          <label>产品 ID（选填）<input name="product_id" value="{{.ProductID}}" maxlength="128" placeholder="X-PRODUCT-ID"></label>
+          <label class="payments-full">商户 RSA 私钥<textarea class="payments-key" name="merchant_private_key" rows="2" placeholder="{{if .PrivateSaved}}已加密保存，留空保留{{else}}填写 PKCS#8 Base64 或 PEM{{end}}"></textarea></label>
+          <label class="payments-full">DukPay 平台 RSA 公钥<textarea class="payments-key" name="platform_public_key" rows="2" placeholder="{{if .PlatformSaved}}已保存，留空保留{{else}}填写 DukPay 提供的平台公钥{{end}}"></textarea></label>
+          <div class="payments-actions payments-full">
+            <label class="payments-check"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}>启用此通道</label>
+            <button class="button primary" type="submit">保存配置</button>
+          </div>
+        </form>
+      </section>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="payments-group" id="stripe-settings" aria-labelledby="stripe-settings-title">
+    <header><h2 id="stripe-settings-title">Stripe</h2><p>银行卡与 Stripe 收银台</p></header>
+    <div class="payments-grid">
+      {{range .StripeSettings}}
+      <section class="payments-card" aria-labelledby="stripe-title-{{.Mode}}">
+        <div class="payments-card-header">
+          <h3 id="stripe-title-{{.Mode}}">{{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h3>
+          <span class="payments-status {{if .Ready}}status-live{{else}}status-neutral{{end}}">{{if .Ready}}已配置{{else}}待配置{{end}}</span>
+        </div>
+        <form class="payments-fields" method="post" action="{{$.Prefix}}/admin/payments" autocomplete="off">
+          <input type="hidden" name="mode" value="{{.Mode}}"><input type="hidden" name="action" value="save">
+          <label>Secret Key<input type="password" name="secret_key" placeholder="{{.KeyMask}}" maxlength="512" autocomplete="new-password"></label>
+          <label>Webhook 签名密钥<input type="password" name="webhook_secret" placeholder="{{.WebhookMask}}" maxlength="512" autocomplete="new-password"></label>
+          <label class="payments-full">Publishable Key（选填）<input name="publishable_key" value="{{.Publishable}}" maxlength="512" autocomplete="off"></label>
+          <div class="payments-full">
+            <label class="payments-field-label" for="stripe-webhook-{{.Mode}}">Webhook 回调地址</label>
+            <div class="payments-copy"><input id="stripe-webhook-{{.Mode}}" value="{{.WebhookURL}}" readonly><button class="button" type="button" data-payment-copy="stripe-webhook-{{.Mode}}">复制</button></div>
+          </div>
+          <details class="payments-details payments-full">
+            <summary>Webhook 监听事件</summary>
+            <div class="payments-detail-body payments-events"><code>checkout.session.completed</code><code>checkout.session.async_payment_succeeded</code><code>checkout.session.async_payment_failed</code><code>checkout.session.expired</code><code>invoice.paid</code><code>customer.subscription.updated</code><code>customer.subscription.deleted</code><code>refund.created</code><code>refund.updated</code><code>refund.failed</code></div>
+          </details>
+          <div class="payments-actions payments-full"><small>密钥留空时保留已保存内容。</small><button class="button primary" type="submit">保存配置</button></div>
+        </form>
+      </section>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="payments-group" id="other-payment-settings" aria-labelledby="other-payment-title">
+    <header><h2 id="other-payment-title">其他设置</h2></header>
+    <div class="payments-grid">
+      <section class="payments-card" aria-labelledby="nspk-settings-title">
+        <div class="payments-card-header"><h3 id="nspk-settings-title">QR NSPK</h3><span class="payments-status {{if .NSPKConfigured}}status-live{{else}}status-neutral{{end}}">{{if .NSPKConfigured}}已配置{{else}}待配置{{end}}</span></div>
+        <p class="payments-note">正式环境的 USD/RUB 单次购买可以使用 QR NSPK。付款链接追加 <code>payment_method=nspk</code> 可预选。退款在收款方后台办理。</p>
+        <label class="payments-field-label" for="nspk-webhook">Webhook 回调地址</label>
+        <div class="payments-copy"><input id="nspk-webhook" value="{{.NSPKWebhookURL}}" readonly><button class="button" type="button" data-payment-copy="nspk-webhook">复制</button></div>
+      </section>
+      <section class="payments-card" aria-labelledby="test-policy-title">
+        <div class="payments-card-header"><h3 id="test-policy-title">沙盒测试权益</h3><span class="payments-status {{if .AllowTestEntitlements}}status-test{{else}}status-neutral{{end}}">{{if .AllowTestEntitlements}}已开启{{else}}已关闭{{end}}</span></div>
+        <p class="payments-note">开启后，新增沙盒订单可向中台请求测试权益。续费和取消沿用首期订单设置。</p>
+        <form class="payments-fields" method="post" action="{{.Prefix}}/admin/payments">
+          <input type="hidden" name="action" value="test_entitlements">
+          <label class="payments-full">中台测试权益<select name="allow_test_entitlements"><option value="0" {{if not .AllowTestEntitlements}}selected{{end}}>关闭 · 只记录订单</option><option value="1" {{if .AllowTestEntitlements}}selected{{end}}>开启 · 请求开通测试权益</option></select></label>
+          <div class="payments-actions payments-full"><button class="button" type="submit">保存测试权益设置</button></div>
+        </form>
+      </section>
+    </div>
+  </section>
+  <p class="payments-copy-feedback" data-payment-copy-feedback role="status"></p>
 </section>
 {{end}}
       {{if eq .View "overview"}}

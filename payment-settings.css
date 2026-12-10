@@ -1,0 +1,70 @@
+.payment-settings { --ps-line: #dce6ee; --ps-muted: #52677d; --ps-blue: #245990; --ps-ink: #152b42; display: grid; gap: 24px; color: var(--ps-ink); }
+.payments-heading, .payments-group > header, .payments-card-header { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
+.payments-heading { padding: 4px 0; }
+.payments-heading h1 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.04em; }
+.payments-heading p, .payments-group > header p { margin-top: 4px; color: var(--ps-muted); font-size: 13px; }
+.payments-heading > .button { flex: 0 0 auto; }
+.payments-environment { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 280px); align-items: center; gap: 28px; padding: 24px; border: 1px solid #d1e1f1; border-radius: 16px; background: linear-gradient(115deg, #f1f7ff, #fbfdff); }
+.payments-environment h2, .payments-group h2 { font-size: 19px; letter-spacing: -.025em; }
+.payments-environment-main > p { margin-top: 7px; font-size: 13px; line-height: 1.65; color: var(--ps-muted); }
+.payments-mode-list { display: flex; gap: 9px; flex-wrap: wrap; margin: 16px 0 0; }
+.payments-mode-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; background: #fff; border: 1px solid #dce7f2; border-radius: 8px; }
+.payments-mode-list dt { font-size: 12px; }
+.payments-mode-list dd { margin: 0; }
+.payments-status { display: inline-flex; align-items: center; gap: 5px; min-height: 23px; border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 650; line-height: 1.25; white-space: nowrap; }
+.payments-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.status-live { background: #e8f5ee; color: #146a46; }
+.status-test { background: #fff1d8; color: #7b4e0a; }
+.status-neutral { background: #edf2f8; color: #52677d; }
+.payments-switch { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 7px 9px; align-items: center; }
+.payments-switch label { grid-column: 1 / -1; font-weight: 650; font-size: 12px; }
+.payments-nav { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 9px; border-bottom: 1px solid var(--ps-line); }
+.payments-nav a { display: inline-flex; min-height: 35px; align-items: center; padding: 5px 12px; color: var(--ps-blue); font-size: 13px; font-weight: 650; border-radius: 7px; text-decoration: none; }
+.payments-nav a:hover { background: #eaf2fc; }
+.payments-group { scroll-margin-top: 14px; }
+.payments-group > header { justify-content: flex-start; align-items: baseline; margin: 0 0 12px; }
+.payments-group > header p { margin-top: 0; }
+.payments-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.payments-card { min-width: 0; scroll-margin-top: 16px; padding: 20px; border: 1px solid var(--ps-line); border-radius: 14px; background: #fff; }
+.payments-card:target { border-color: #86a9d2; }
+.payments-card-header { margin-bottom: 15px; padding-bottom: 12px; border-bottom: 1px solid #eaf0f6; }
+.payments-card-header h3 { font-size: 16px; }
+.payments-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 12px; }
+.payments-fields > *, .payments-switch > *, .payments-copy > * { min-width: 0; }
+.payments-full { grid-column: 1 / -1; }
+.payments-fields label, .payments-field-label { display: block; color: #344a62; font-size: 12px; font-weight: 620; }
+.payments-fields label > :is(input:not([type=checkbox]),select,textarea), .payments-field-label + .payments-copy { margin-top: 6px; }
+.payment-settings :is(input:not([type=checkbox]):not([type=hidden]),select,textarea) { min-width: 0; width: 100%; min-height: 40px; border-radius: 8px; border: 1px solid #cddaea; background: #fff; color: var(--ps-ink); font: inherit; font-size: 13px; padding: 8px 10px; }
+.payment-settings input::placeholder, .payment-settings textarea::placeholder { color: #61758b; }
+.payment-settings :is(input,textarea)[readonly] { background: #f6f9fd; }
+.payment-settings textarea.payments-key { display: block; resize: vertical; min-height: 58px; line-height: 1.45; font: 12px/1.5 "Consolas", "Microsoft YaHei", monospace; overflow-wrap: anywhere; }
+.payment-settings :is(a,button,input,select,textarea,summary):focus-visible { outline: 2px solid #2a68a7; outline-offset: 2px; }
+.payments-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.payments-copy .button { padding-inline: 10px; }
+.payments-details { background: #f7faff; border: 1px solid #e1eaf6; border-radius: 8px; color: var(--ps-ink); }
+.payments-card > .payments-details, .payments-generate { margin-bottom: 13px; }
+.payments-details summary { padding: 8px 10px; font-size: 12px; font-weight: 620; cursor: pointer; }
+.payments-detail-body { display: grid; gap: 7px; padding: 0 10px 10px; }
+.payments-detail-body .button { justify-self: start; }
+.payments-events { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); font-size: 12px; overflow-wrap: anywhere; }
+.payments-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #eaf0f6; }
+.payments-actions > label, .payments-actions > small { margin-right: auto; }
+.payments-actions label.payments-check { display: inline-flex; gap: 6px; align-items: center; }
+.payments-check input { width: 16px; height: 16px; accent-color: #1d6199; }
+.payments-note { margin-bottom: 12px; font-size: 12px; line-height: 1.65; color: var(--ps-muted); }
+.payment-settings .button.primary { background: #245a93; border-color: #245a93; color: #fff; }
+.payment-settings .button.primary:hover { background: #1d4773; border-color: #1d4773; }
+.payments-copy-feedback { position: fixed; z-index: 30; right: 16px; bottom: 16px; padding: 8px 13px; border-radius: 8px; background: #183551; color: #fff; font-size: 13px; }
+.payments-copy-feedback:empty { display: none; }
+@media (max-width: 1000px) {
+  .payments-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .payment-settings { gap: 18px; }
+  .payments-heading { align-items: flex-start; }
+  .payments-heading .button { padding-inline: 8px; }
+  .payments-environment { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 14px; }
+  .payments-card { padding: 15px; }
+  .payments-fields { grid-template-columns: minmax(0, 1fr); }
+  .payments-actions { justify-content: flex-start; }
+}

@@ -22,7 +22,10 @@ type paymentConfig struct {
 	AllowTestEntitlements bool
 	Credentials           map[string]stripeConfig
 }
-type stripeSettingsView struct{ Mode, KeyMask, WebhookMask, Publishable, WebhookURL string }
+type stripeSettingsView struct {
+	Mode, KeyMask, WebhookMask, Publishable, WebhookURL string
+	Ready                                               bool
+}
 
 func settingsCipher() (cipher.AEAD, error) {
 	key, err := hex.DecodeString(os.Getenv("GOPAY_SETTINGS_KEY"))
@@ -231,7 +234,7 @@ func (a *app) paymentSettingsPage(w http.ResponseWriter, r *http.Request) {
 	views := []stripeSettingsView{}
 	for _, mode := range []string{"test", "live"} {
 		c := cfg.Credentials[mode]
-		views = append(views, stripeSettingsView{mode, maskSetting(c.Key), maskSetting(c.Webhook), c.Publishable, a.base + "/stripe/webhook"})
+		views = append(views, stripeSettingsView{mode, maskSetting(c.Key), maskSetting(c.Webhook), c.Publishable, a.base + "/stripe/webhook", validStripeConfig(mode, c)})
 	}
 	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "APIPaymentMode": cfg.APIMode, "DukPaySettings": a.dukPaySettingsViews(r.Context()), "Saved": r.URL.Query().Get("saved") == "1"})
 }

@@ -157,6 +157,9 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		if count == 0 {
 			count = 1
 		}
+		if interval == "quarter" && count == 1 {
+			interval, count = "month", 3
+		}
 		if !validAPIInterval(interval, count) {
 			apiError(w, 400, "invalid_interval", "Provide a supported subscription interval and positive interval_count")
 			return
@@ -577,7 +580,7 @@ func (a *app) paymentAPIResponse(o order, link string) map[string]any {
 	if o.Renewal && strings.HasPrefix(requestID, "~") {
 		requestID, _, _ = strings.Cut(strings.TrimPrefix(requestID, "~"), "|")
 	}
-	return map[string]any{"success": true, "data": map[string]any{"id": o.ID, "request_id": requestID, "product": o.Name, "product_code": o.Slug, "email": o.Email, "amount": apiMoney(o.Amount), "currency": strings.ToUpper(o.Currency), "payment_method": method, "region": o.DetectedRegion, "status": o.Status, "paid": o.Status == "completed", "test_mode": o.TestMode, "payment_url": link, "receipt_url": a.receiptURL(o.Key), "transaction_id": o.Payment, "paid_at": paidAt, "is_subscription": o.Period != "", "is_renewal": o.Renewal, "subscription_id": o.SubscriptionID}}
+	return map[string]any{"success": true, "data": map[string]any{"id": o.ID, "request_id": requestID, "product": o.Name, "product_code": o.Slug, "email": o.Email, "amount": apiMoney(o.Amount), "currency": strings.ToUpper(o.Currency), "payment_method": method, "region": o.DetectedRegion, "status": o.Status, "paid": o.Status == "completed", "test_mode": o.TestMode, "payment_url": link, "receipt_url": a.receiptURL(o.Key), "transaction_id": o.Payment, "paid_at": paidAt, "is_subscription": o.Period != "", "is_renewal": o.Renewal, "subscription_id": o.SubscriptionID, "interval": o.Period, "interval_count": o.Interval}}
 }
 
 func (a *app) getPaymentAPI(w http.ResponseWriter, r *http.Request) {

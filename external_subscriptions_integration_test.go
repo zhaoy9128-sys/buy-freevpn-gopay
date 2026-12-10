@@ -26,8 +26,8 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/checkout/sessions"):
 				_ = r.ParseForm()
-				if r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month" {
-					t.Fatal("Stripe Checkout was not recurring")
+				if r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month" || r.PostForm.Get("line_items[0][price_data][recurring][interval_count]") != "3" {
+					t.Fatal("Stripe Checkout did not use the quarterly interval")
 				}
 				raw = []byte(`{"id":"cs_test_subscription_api","url":"https://checkout.stripe.com/c/pay/subscription"}`)
 			case strings.HasSuffix(r.URL.Path, "/subscriptions/sub_test_payapi"):
@@ -102,7 +102,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 		return data.Data.ID
 	}
 	ctx := context.Background()
-	stripeBody := `{"request_id":"subscription-stripe-qa","product":"Subscription QA","product_code":"qa-stripe","email":"buyer@example.com","amount":"8.99","interval":"month"}`
+	stripeBody := `{"request_id":"subscription-stripe-qa","product":"Subscription QA","product_code":"qa-stripe","email":"buyer@example.com","amount":"8.99","interval":"quarter","interval_count":1}`
 	stripeOrder := readID(create("stripe", stripeBody))
 	if w := create("stripe", strings.Replace(stripeBody, "subscription-stripe-qa", "duplicate-stripe-qa", 1)); w.Code != 409 {
 		t.Fatal("accepted a duplicate subscription", w.Code)
