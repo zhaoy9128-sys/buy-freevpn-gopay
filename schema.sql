@@ -232,12 +232,24 @@ CREATE TABLE IF NOT EXISTS payment_api_deliveries (
 );
 CREATE INDEX IF NOT EXISTS payment_api_deliveries_next ON payment_api_deliveries(next_at) WHERE status IN ('queued','sending');
 
+ALTER TABLE payment_settings ADD COLUMN IF NOT EXISTS api_mode text NOT NULL DEFAULT 'test' CHECK (api_mode IN ('test','live'));
+
 CREATE TABLE IF NOT EXISTS dukpay_test_settings (
     id boolean PRIMARY KEY DEFAULT true CHECK (id),
     secret_id bytea NOT NULL DEFAULT ''::bytea,
     merchant_private_key bytea NOT NULL DEFAULT ''::bytea,
     platform_public_key bytea NOT NULL DEFAULT ''::bytea,
     product_id text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dukpay_live_settings (
+    id boolean PRIMARY KEY DEFAULT true CHECK (id),
+    secret_id bytea NOT NULL DEFAULT ''::bytea,
+    merchant_private_key bytea NOT NULL DEFAULT ''::bytea,
+    platform_public_key bytea NOT NULL DEFAULT ''::bytea,
+    product_id text NOT NULL DEFAULT '',
+    endpoint text NOT NULL DEFAULT '',
     enabled boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now()
 );

@@ -91,14 +91,40 @@
       {{if eq .View "api_clients"}}{{template "api-clients" .}}{{end}}
       {{if eq .View "payments"}}
 <section class="panel" id="payments">
- <div class="panel-heading"><div><h1>支付设置</h1><p>分别管理 Stripe 沙盒和正式环境。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
+ <div class="panel-heading"><div><h1>支付设置</h1><p>切换新订单环境，分别管理 Stripe 和 DukPay 的沙盒与正式配置。</p></div><span class="pill {{if eq .PaymentMode "live"}}green{{else}}violet{{end}}">当前：{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</span></div>
  <div class="panel-body">
  <a class="button" href="{{.Prefix}}/admin/?view=api_clients">管理网站接口凭据</a>
- <div class="settings-card"><h2>DukPay · 俄罗斯测试支付</h2><p>状态：{{if .DukPayReady}}测试配置已启用{{else}}待配置{{end}}。通用支付 API 的俄区订单使用此通道，固定请求 DukPay 测试地址，不会真实扣款。</p><p>回调地址：<code>{{.DukPayWebhookURL}}</code></p><form class="field-grid" action="{{.Prefix}}/admin/dukpay" method="post"><label>测试 SecretID<input name="secret_id" type="password" autocomplete="new-password" placeholder="留空保留已保存内容" maxlength="128"></label><label>DukPay 产品 ID（可选）<input name="product_id" maxlength="128" placeholder="需要时填写 X-PRODUCT-ID"></label><label>商户 RSA 私钥<textarea name="merchant_private_key" rows="3" placeholder="PKCS#8 Base64 或 PEM；留空保留，不回显"></textarea></label><label>DukPay RSA 平台公钥<textarea name="platform_public_key" rows="3" placeholder="X.509 Base64 或 PEM；留空保留"></textarea></label><label class="checkbox"><input type="checkbox" name="enabled" value="1" {{if .DukPayReady}}checked{{end}}>启用 DukPay 测试通道</label><p class="settings-help">密钥加密保存，只用于测试环境。商户公钥提交到 DukPay 后，将平台返回的 SecretID 和 DukPay RSA 公钥配置在这里。</p><button class="button primary" type="submit">保存 DukPay 测试配置</button></form></div>
  <div class="settings-card"><h2>QR NSPK · 银行支付</h2><p>{{if .NSPKConfigured}}商户密钥已在服务器配置{{else}}尚未配置商户密钥{{end}}。正式环境的全部 USD/RUB 单次购买共用此通道；订阅使用 Stripe。付款链接追加 payment_method=nspk 即可默认选择。</p><p>回调地址：{{.NSPKWebhookURL}}。退款 API 尚未提供，QR NSPK 订单需在收款方后台办理退款，不能使用 Stripe 退款入口。</p></div>
  {{if .Saved}}<p class="settings-success" role="status">支付设置已保存。</p>{{end}}
  <form class="settings-mode" method="post" action="{{.Prefix}}/admin/payments"><input type="hidden" name="action" value="switch"><label>新订单使用的环境<select name="mode"><option value="test" {{if eq .PaymentMode "test"}}selected{{end}}>沙盒测试 · 不会真实扣款</option><option value="live" {{if eq .PaymentMode "live"}}selected{{end}}>正式环境 · 真实收款</option></select></label><button class="button primary" type="submit">切换环境</button></form>
- <p class="settings-help">切换后新订单使用所选环境，已有订单的回调和续费按原环境处理。沙盒订单带测试标记同步到中台，官网回传保持隔离；/go-pay/ 链接使用沙盒。</p>
+ <p class="settings-help">对外 API 当前为{{if eq .APIPaymentMode "live"}}正式环境{{else}}沙盒测试{{end}}。点击切换后，Stripe 和 DukPay 的新订单使用所选环境。已有订单的查单、回调、续费和取消沿用原环境。/go-pay/ 链接使用沙盒。</p>
+ {{range .DukPaySettings}}
+ <div class="settings-card" id="dukpay-{{.Mode}}">
+  <h2>DukPay · {{if eq .Mode "live"}}正式环境{{else}}沙盒环境{{end}}</h2>
+  <p>{{if .Ready}}配置已启用{{else if .Enabled}}配置不完整{{else}}通道未启用{{end}}</p>
+  {{if eq .Mode "live"}}
+   {{if .MerchantPublic}}
+   <label>商户公钥<textarea rows="4" readonly aria-label="DukPay 正式商户公钥">{{.MerchantPublic}}</textarea><small>复制到 DukPay 正式后台的「商户公钥」，提交后领取正式 API 地址、SecretID 和平台 RSA 公钥。配对私钥已加密保存在支付站。</small></label>
+   {{else}}
+   <form action="{{$.Prefix}}/admin/dukpay" method="post">
+    <input type="hidden" name="mode" value="live"><input type="hidden" name="action" value="generate_merchant_key">
+    <button class="button" type="submit">生成正式商户公钥</button>
+   </form>
+   {{end}}
+  {{end}}
+  <form class="field-grid" action="{{$.Prefix}}/admin/dukpay" method="post" autocomplete="off">
+   <input type="hidden" name="mode" value="{{.Mode}}">
+   <label>支付系统 URL<input name="endpoint" type="url" value="{{.Endpoint}}" maxlength="300" {{if eq .Mode "test"}}readonly{{else}}placeholder="粘贴 DukPay 正式后台提供的地址"{{end}}></label>
+   <label>Webhook 回调地址<input value="{{.WebhookURL}}" readonly></label>
+   <label>SecretID<input name="secret_id" type="password" autocomplete="new-password" placeholder="留空保留已保存内容" maxlength="128"></label>
+   <label>DukPay 产品 ID（选填）<input name="product_id" value="{{.ProductID}}" maxlength="128" placeholder="需要时填写 X-PRODUCT-ID"></label>
+   <label>商户 RSA 私钥<textarea name="merchant_private_key" rows="3" placeholder="留空保留已保存私钥；仅在自备商户密钥时填写"></textarea></label>
+   <label>DukPay 平台 RSA 公钥<textarea name="platform_public_key" rows="3" placeholder="DukPay 提供的公钥，留空保留原值"></textarea></label>
+   <label class="checkbox"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}>启用该环境的 DukPay 通道</label>
+   <button class="button" type="submit">保存 DukPay {{if eq .Mode "live"}}正式{{else}}沙盒{{end}}配置</button>
+  </form>
+ </div>
+ {{end}}
  <form class="settings-card field-grid" method="post" action="{{.Prefix}}/admin/payments">
   <h2>沙盒测试权益</h2><input type="hidden" name="action" value="test_entitlements">
   <label>允许中台为沙盒付款开通测试权益<select name="allow_test_entitlements"><option value="0" {{if not .AllowTestEntitlements}}selected{{end}}>关闭 · 只记录沙盒订单</option><option value="1" {{if .AllowTestEntitlements}}selected{{end}}>开启 · 请求开通测试权益</option></select></label>

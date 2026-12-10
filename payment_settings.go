@@ -18,7 +18,7 @@ import (
 
 type stripeConfig struct{ Key, Webhook, Publishable string }
 type paymentConfig struct {
-	Mode                  string
+	Mode, APIMode         string
 	AllowTestEntitlements bool
 	Credentials           map[string]stripeConfig
 }
@@ -85,7 +85,7 @@ func (a *app) seedPaymentSettings(ctx context.Context) error {
 }
 func (a *app) loadPaymentConfig(ctx context.Context) (paymentConfig, error) {
 	cfg := paymentConfig{Credentials: map[string]stripeConfig{}}
-	rows, err := a.db.QueryContext(ctx, "SELECT s.mode,c.mode,c.secret_key,c.webhook_secret,c.publishable_key,s.allow_test_entitlements FROM payment_settings s CROSS JOIN stripe_credentials c WHERE s.id=true")
+	rows, err := a.db.QueryContext(ctx, "SELECT s.mode,c.mode,c.secret_key,c.webhook_secret,c.publishable_key,s.allow_test_entitlements,s.api_mode FROM payment_settings s CROSS JOIN stripe_credentials c WHERE s.id=true")
 	if err != nil {
 		return cfg, err
 	}
@@ -94,7 +94,7 @@ func (a *app) loadPaymentConfig(ctx context.Context) (paymentConfig, error) {
 		var mode string
 		var key, webhook []byte
 		var c stripeConfig
-		if err = rows.Scan(&cfg.Mode, &mode, &key, &webhook, &c.Publishable, &cfg.AllowTestEntitlements); err != nil {
+		if err = rows.Scan(&cfg.Mode, &mode, &key, &webhook, &c.Publishable, &cfg.AllowTestEntitlements, &cfg.APIMode); err != nil {
 			return cfg, err
 		}
 		if c.Key, err = openSetting(key, mode+":key"); err != nil {
@@ -124,6 +124,9 @@ func (a *app) withStripe(kind string, handler func(*app, http.ResponseWriter, *h
 			return
 		}
 		mode := cfg.Mode
+		if kind == "api" {
+			mode = cfg.APIMode
+		}
 		if a.prefix != "" {
 			mode = "test"
 		}
@@ -186,13 +189,33 @@ func (a *app) withStripe(kind string, handler func(*app, http.ResponseWriter, *h
 			http.NotFound(w, r)
 			return
 		}
-		c := cfg.Credentials[mode]
-		snapshot := *a
-		snapshot.stripeKey = c.Key
-		snapshot.stripeSecret = c.Webhook
+		snapshot := a.paymentModeSnapshot(cfg, mode)
 		handler(&snapshot, w, r)
 	}
 }
+func (a *app) paymentModeSnapshot(cfg paymentConfig, mode string) app {
+	snapshot := *a
+	snapshot.paymentMode = mode
+	snapshot.stripeKey = cfg.Credentials[mode].Key
+	snapshot.stripeSecret = cfg.Credentials[mode].Webhook
+	return snapshot
+}
+
+func modeForTest(test bool) string {
+	if test {
+		return "test"
+	}
+	return "live"
+}
+
+func (a *app) snapshotForOrderMode(ctx context.Context, test bool) (app, error) {
+	cfg, err := a.loadPaymentConfig(ctx)
+	if err != nil {
+		return app{}, err
+	}
+	return a.paymentModeSnapshot(cfg, modeForTest(test)), nil
+}
+
 func maskSetting(value string) string {
 	if len(value) < 12 {
 		return "未配置"
@@ -210,7 +233,7 @@ func (a *app) paymentSettingsPage(w http.ResponseWriter, r *http.Request) {
 		c := cfg.Credentials[mode]
 		views = append(views, stripeSettingsView{mode, maskSetting(c.Key), maskSetting(c.Webhook), c.Publishable, a.base + "/stripe/webhook"})
 	}
-	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "DukPayReady": a.dukpayReady(true), "DukPayWebhookURL": a.base + "/dukpay/webhook", "Saved": r.URL.Query().Get("saved") == "1"})
+	a.page(w, "admin", map[string]any{"View": "payments", "PaymentMode": cfg.Mode, "AllowTestEntitlements": cfg.AllowTestEntitlements, "StripeSettings": views, "APIPaymentMode": cfg.APIMode, "DukPaySettings": a.dukPaySettingsViews(r.Context()), "Saved": r.URL.Query().Get("saved") == "1"})
 }
 func validStripeConfig(mode string, c stripeConfig) bool {
 	return (mode == "test" || mode == "live") && strings.HasPrefix(c.Key, "sk_"+mode+"_") && len(c.Key) >= 20 && len(c.Key) <= 512 && strings.HasPrefix(c.Webhook, "whsec_") && len(c.Webhook) >= 12 && len(c.Webhook) <= 512 && (c.Publishable == "" || strings.HasPrefix(c.Publishable, "pk_"+mode+"_") && len(c.Publishable) <= 512) && !strings.ContainsAny(c.Key+c.Webhook+c.Publishable, "\r\n\t ")
@@ -252,6 +275,10 @@ func (a *app) savePaymentSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	mode := r.PostForm.Get("mode")
 	if r.PostForm.Get("action") == "switch" {
+		if mode == "live" && os.Getenv("GOPAY_LIVE") != "1" {
+			http.Error(w, "当前服务未启用正式收款。", 400)
+			return
+		}
 		if !validStripeConfig(mode, cfg.Credentials[mode]) {
 			http.Error(w, "请先保存该环境的有效密钥和 Webhook 签名密钥。", 400)
 			return
@@ -262,7 +289,7 @@ func (a *app) savePaymentSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback()
-		_, e = tx.ExecContext(r.Context(), "UPDATE payment_settings SET mode=$1 WHERE id=true", mode)
+		_, e = tx.ExecContext(r.Context(), "UPDATE payment_settings SET mode=$1,api_mode=$1 WHERE id=true", mode)
 		if e == nil {
 			_, e = tx.ExecContext(r.Context(), "INSERT INTO audit(action,detail) VALUES('switch payment mode',$1)", mode)
 		}

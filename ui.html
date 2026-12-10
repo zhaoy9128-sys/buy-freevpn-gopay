@@ -8,7 +8,7 @@
   <main class="receipt-shell">
     <header class="checkout-header">
       <div class="brand-lockup"><span class="brand-fallback">{{template "lock"}}</span><span>Secure payment<small>Hosted checkout</small></span></div>
-      <span class="secure-label">{{template "lock"}} Test environment</span>
+      <span class="secure-label">{{template "lock"}} {{if .Order.TestMode}}Test environment{{else}}Secure payment{{end}}</span>
     </header>
     <section class="payment-card">
       <span class="eyebrow">PAYMENT DETAILS</span>
@@ -26,10 +26,10 @@
           <input type="hidden" name="key" value="{{.Key}}">
           <button class="primary" type="submit"><span data-button-label>Continue to secure payment</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <p class="message" data-message role="status" aria-live="polite"></p>
-          <p class="sandbox-note">Test mode · No real payment is collected.</p>
+          {{if .Order.TestMode}}<p class="sandbox-note">Test mode · No real payment is collected.</p>{{end}}
         </form>
       {{end}}
-      <div class="powered-by">{{template "lock"}}<span>Secure test checkout · <strong>{{.ProviderName}}</strong></span></div>
+      <div class="powered-by">{{template "lock"}}<span>Secure checkout · <strong>{{.ProviderName}}</strong></span></div>
     </section>
   </main>
 </body>
@@ -75,7 +75,7 @@
   <main class="dukpay-shell">
     <div class="dukpay-header">
       <div class="dukpay-wordmark"><span>{{template "lock"}}</span>Оплата заказа</div>
-      <span class="dukpay-mode">Тестовый режим</span>
+      <span class="dukpay-mode">{{if .Order.TestMode}}Тестовый режим{{else}}Безопасная оплата{{end}}</span>
     </div>
     <div class="dukpay-layout">
       <section class="dukpay-summary" aria-labelledby="dukpay-amount">
@@ -120,7 +120,7 @@
         {{else}}
           <p class="dukpay-notice">Оплата временно недоступна.</p>
         {{end}}
-        <footer class="dukpay-footer">{{template "lock"}} <span>Платёж через <strong>DukPay</strong> · Без реального списания</span></footer>
+        <footer class="dukpay-footer">{{template "lock"}} <span>Платёж через <strong>DukPay</strong>{{if .Order.TestMode}} · Без реального списания{{end}}</span></footer>
       </section>
     </div>
   </main>

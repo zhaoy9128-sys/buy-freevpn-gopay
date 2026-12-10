@@ -30,8 +30,8 @@ func dukPaySubscriptionInterval(period string, count int) string {
 }
 
 func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS string, cfg dukPayConfig) (string, error) {
-	if !o.TestMode || o.Currency != "rub" || o.Period == "" || o.APIClient == "" {
-		return "", errors.New("DukPay requires a RUB test subscription")
+	if o.TestMode == cfg.Live || o.Currency != "rub" || o.Period == "" || o.APIClient == "" {
+		return "", errors.New("DukPay requires a RUB subscription for this environment")
 	}
 	if _, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_subscriptions(order_id) VALUES($1) ON CONFLICT DO NOTHING", o.ID); err != nil {
 		return "", err
@@ -43,6 +43,7 @@ func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS st
 	if dukPayCheckoutURL(link) {
 		return link, nil
 	}
+	account = dukPayUnscopedID(o.TestMode, account)
 	business := "GS" + strconv.FormatInt(o.ID, 10)
 	if account == "" {
 		result, err := a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET account_requested=true WHERE order_id=$1 AND NOT account_requested", o.ID)
@@ -73,7 +74,7 @@ func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS st
 			return "", err
 		}
 		account = response.AccountID
-		if _, err := a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET account_id=$2,last_result='' WHERE order_id=$1", o.ID, account); err != nil {
+		if _, err := a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET account_id=$2,last_result='' WHERE order_id=$1", o.ID, dukPayScopedID(o.TestMode, account)); err != nil {
 			return "", err
 		}
 	}
@@ -91,7 +92,7 @@ func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS st
 	request := map[string]any{
 		"businessNo": business, "accountId": account, "amountType": "fixed",
 		"amount": apiMoney(o.Amount), "interval": dukPaySubscriptionInterval(o.Period, o.Interval),
-		"callbackUrl": a.base + a.prefix + "/dukpay/webhook",
+		"callbackUrl": a.dukPayWebhookURL(o.TestMode),
 		"redirectUrl": a.receiptURL(o.Key),
 	}
 	raw, _, _, err := a.dukPayCall(ctx, cfg, "subscriptionCreate", request)
@@ -108,7 +109,7 @@ func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS st
 		a.recordDukPaySubscriptionError(o.ID, err)
 		return "", err
 	}
-	result, err = a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,payment_url=$3,last_result='' WHERE order_id=$1 AND (provider_id IS NULL OR provider_id=$2)", o.ID, response.ID, response.AuthURL)
+	result, err = a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,payment_url=$3,last_result='' WHERE order_id=$1 AND (provider_id IS NULL OR provider_id=$2)", o.ID, dukPayScopedID(o.TestMode, response.ID), response.AuthURL)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +136,7 @@ type dukPaySubscriptionCharge struct {
 	PeriodEnd      string      `json:"planEndTime"`
 }
 
-func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySubscriptionCharge) error {
+func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySubscriptionCharge, test bool) error {
 	if charge.Status != "success" {
 		return nil
 	}
@@ -152,18 +153,18 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	defer tx.Rollback()
 	var initialID int64
 	var localID sql.NullInt64
-	err = tx.QueryRowContext(ctx, "SELECT order_id,subscription_id FROM dukpay_subscriptions WHERE account_id=$1 AND subscription_requested AND (provider_id IS NULL OR provider_id=$2) FOR UPDATE", charge.AccountID, charge.SubscriptionID).Scan(&initialID, &localID)
+	err = tx.QueryRowContext(ctx, "SELECT order_id,subscription_id FROM dukpay_subscriptions WHERE account_id=$1 AND subscription_requested AND (provider_id IS NULL OR provider_id=$2) FOR UPDATE", dukPayScopedID(test, charge.AccountID), dukPayScopedID(test, charge.SubscriptionID)).Scan(&initialID, &localID)
 	if err != nil {
 		return err
 	}
-	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode AND api_client_id IS NOT NULL FOR UPDATE", initialID))
+	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND api_client_id IS NOT NULL FOR UPDATE", initialID, test))
 	if err != nil {
 		return err
 	}
 	if o.Method != "dukpay" || o.APIRequestedMethod != "dukpay-subscription" || o.Amount != amount || strings.ToLower(charge.Currency) != o.Currency {
 		return errors.New("DukPay subscription charge does not match its order")
 	}
-	result, err := tx.ExecContext(ctx, "INSERT INTO dukpay_subscription_charges(order_id,term_no,provider_order) VALUES($1,$2,$3) ON CONFLICT(order_id,term_no) DO NOTHING", initialID, term, charge.OrderNo)
+	result, err := tx.ExecContext(ctx, "INSERT INTO dukpay_subscription_charges(order_id,term_no,provider_order) VALUES($1,$2,$3) ON CONFLICT(order_id,term_no) DO NOTHING", initialID, term, dukPayScopedID(test, charge.OrderNo))
 	if err != nil {
 		return err
 	}
@@ -172,7 +173,7 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	} else if n == 0 {
 		var saved string
 		err := tx.QueryRowContext(ctx, "SELECT provider_order FROM dukpay_subscription_charges WHERE order_id=$1 AND term_no=$2", initialID, term).Scan(&saved)
-		if err != nil || saved != charge.OrderNo {
+		if err != nil || saved != dukPayScopedID(test, charge.OrderNo) {
 			return errors.New("DukPay subscription term already recorded with a different order")
 		}
 		return tx.Commit()
@@ -180,7 +181,7 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	if !localID.Valid {
 		err = tx.QueryRowContext(ctx, "INSERT INTO subscriptions(initial_order_id,status,next_payment) VALUES($1,'active',$2) RETURNING id", initialID, end).Scan(&localID)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,subscription_id=$3 WHERE order_id=$1", initialID, charge.SubscriptionID, localID.Int64)
+			_, err = tx.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,subscription_id=$3 WHERE order_id=$1", initialID, dukPayScopedID(test, charge.SubscriptionID), localID.Int64)
 		}
 	} else {
 		_, err = tx.ExecContext(ctx, "UPDATE subscriptions SET next_payment=greatest(next_payment,$2) WHERE id=$1", localID.Int64, end)
@@ -205,8 +206,8 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	return tx.Commit()
 }
 
-func (a *app) cancelDukPaySubscription(ctx context.Context, id int64) (subscriptionCancelResult, error) {
-	cfg, err := a.loadDukPayConfig(ctx)
+func (a *app) cancelDukPaySubscription(ctx context.Context, id int64, test bool) (subscriptionCancelResult, error) {
+	cfg, err := a.loadDukPayConfig(ctx, test, false)
 	if err != nil {
 		return subscriptionCancelResult{}, err
 	}
@@ -219,12 +220,12 @@ func (a *app) cancelDukPaySubscription(ctx context.Context, id int64) (subscript
 	var scheduled bool
 	var end sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT d.provider_id,s.status,s.cancel_at_period_end,s.next_payment FROM dukpay_subscriptions d
-		JOIN subscriptions s ON s.id=d.subscription_id WHERE s.id=$1 FOR UPDATE OF s`, id).Scan(&providerID, &status, &scheduled, &end)
+		JOIN subscriptions s ON s.id=d.subscription_id JOIN orders o ON o.id=d.order_id WHERE s.id=$1 AND o.test_mode=$2 FOR UPDATE OF s`, id, test).Scan(&providerID, &status, &scheduled, &end)
 	if err != nil {
 		return subscriptionCancelResult{}, err
 	}
 	if !scheduled {
-		_, _, _, err = a.dukPayCall(ctx, cfg, "subscriptionCancel", map[string]string{"subscriptionId": providerID})
+		_, _, _, err = a.dukPayCall(ctx, cfg, "subscriptionCancel", map[string]string{"subscriptionId": dukPayUnscopedID(test, providerID)})
 		if err != nil {
 			return subscriptionCancelResult{}, fmt.Errorf("DukPay cancellation: %w", err)
 		}

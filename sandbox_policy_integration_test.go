@@ -211,4 +211,5 @@ func TestSandboxPolicyDatabaseLifecycle(t *testing.T) {
 	testNSPKDatabaseLifecycle(t, &a)
 	testPaymentAPIDatabaseLifecycle(t, &a)
 	testDukPayDatabaseLifecycle(t, &a)
+	testPaymentAPIEnvironmentSwitch(t, &a)
 }

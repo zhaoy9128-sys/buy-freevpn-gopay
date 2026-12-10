@@ -1,8 +1,8 @@
 # 支付站对接说明
 
-接口域名是 `https://buy.freevpn.fyi`。本文的对外接口均使用沙盒。官网后端负责创建订单、保存订单 ID，并引导用户打开 `data.payment_url`。渠道回调由支付站接收并验证，官网根据支付站通知或查单结果发放权益。
+接口域名是 `https://buy.freevpn.fyi`。对外 API 的新订单随支付后台「支付设置 → 切换环境」选择沙盒或正式收款；返回的 `test_mode` 标明该订单的实际环境。切换前的订单及重试继续使用原环境。官网后端负责创建订单、保存订单 ID，并引导用户打开 `data.payment_url`。渠道回调由支付站接收并验证，官网根据支付站通知或查单结果发放权益。
 
-本次验收时，Stripe 订阅已返回真实沙盒收银台链接。DukPay 付款选择页已通过线上验证。DukPay 上游测试环境返回 HTTP 502，直连和订阅收银台须待上游恢复后联调。两家渠道的首期、续费回调和取消订阅已通过模拟测试。
+切换前先确认目标环境已配置。正式 DukPay 需要在支付站生成正式商户公钥，提交给 DukPay 后取得正式支付系统 URL、SecretID、平台 RSA 公钥和可选产品 ID。填回支付站并启用正式 DukPay。沙盒与正式资料独立保存。未配置的渠道会返回 503。
 
 ## 1. 鉴权
 
@@ -174,7 +174,7 @@ Authorization: Bearer 支付后台生成的Token
 
 ## 6. 支付成功通知官网
 
-官网后端提供一个已部署的 HTTPS 接收地址，在支付后台该客户端的「测试回调地址」填写。多个网站可共用一个接收地址，接收端根据 `X-Client-Id` 识别网站，并校验该客户端的 Token。
+官网后端提供一个已部署的 HTTPS 接收地址，在支付后台为该客户端填入相应的「测试回调地址」或「正式回调地址」。多个网站可共用一个接收地址，接收端根据 `X-Client-Id` 识别网站，并校验该客户端的 Token。
 
 支付站将首期、续费和单次付款作为独立的 `payment.completed` 事件 POST 给官网。
 
@@ -216,7 +216,7 @@ Idempotency-Key: 事件ID
 ## 7. 收款方回调地址
 
 - Stripe Webhook 为 `https://buy.freevpn.fyi/stripe/webhook`。测试和正式环境用对应的签名密钥。监听 `checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`、`checkout.session.expired`、`invoice.paid`、`customer.subscription.updated`、`customer.subscription.deleted`。现有的 Stripe 退款事件仍用于内部对账，包括 `refund.created`、`refund.updated`、`refund.failed`、`charge.refund.updated`。
-- DukPay Webhook 为 `https://buy.freevpn.fyi/dukpay/webhook`。支付站验签、解密并核对单次付款或订阅扣款，再更新订单和发送官网通知。
+- DukPay 沙盒回调为 `https://buy.freevpn.fyi/dukpay/webhook`，正式回调为 `https://buy.freevpn.fyi/dukpay/webhook/live`。支付站验签、解密并核对单次付款或订阅扣款，再更新订单和发送官网通知。
 
 ## 8. 常见返回
 

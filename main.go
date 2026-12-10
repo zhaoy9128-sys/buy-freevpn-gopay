@@ -66,6 +66,7 @@ var controlsJS string
 var controlsCSS string
 
 type app struct {
+	paymentMode                                      string
 	db                                               *sql.DB
 	adminUser                                        string
 	base, prefix, adminHash, stripeKey, stripeSecret string
@@ -196,17 +197,20 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
 	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("test", (*app).createPaymentAPI)))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/stripe", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("stripe"))))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay"))))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay/{channel}", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("api", (*app).createPaymentAPI)))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/stripe", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("stripe"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("dukpay"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/dukpay/{channel}", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("dukpay"))))
 	mux.HandleFunc("GET "+a.prefix+"/api/v1/payments/{id}", a.paymentAPIAuth(a.getPaymentAPI))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/stripe", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("stripe-subscription"))))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/dukpay", a.paymentAPIAuth(a.withStripe("test", createPaymentAPIForProvider("dukpay-subscription"))))
-	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/{id}/cancel", a.paymentAPIAuth(a.withStripe("test", (*app).cancelPaymentAPISubscription)))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/stripe", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("stripe-subscription"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/dukpay", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("dukpay-subscription"))))
+	mux.HandleFunc("POST "+a.prefix+"/api/v1/subscriptions/{id}/cancel", a.paymentAPIAuth(a.cancelPaymentAPISubscription))
 	mux.HandleFunc("GET "+a.prefix+"/pay/{$}", a.withStripe("order", (*app).hostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/api/payment-order", a.withStripe("start", (*app).startHostedAPIPayment))
 	mux.HandleFunc("POST "+a.prefix+"/dukpay/webhook", a.dukpayWebhook)
+	if a.prefix == "" {
+		mux.HandleFunc("POST /dukpay/webhook/live", func(w http.ResponseWriter, r *http.Request) { a.dukpayWebhookMode(w, r, false) })
+	}
 	mux.HandleFunc("GET "+a.prefix+"/dukpay/return", a.withStripe("order", (*app).dukpayReturn))
 	mux.HandleFunc("POST "+a.prefix+"/admin/payment-client", a.admin(a.savePaymentAPIClient))
 	mux.HandleFunc("POST "+a.prefix+"/admin/dukpay", a.admin(a.saveDukPaySettings))
@@ -482,5 +486,8 @@ func (a *app) ready() bool {
 }
 
 func (a *app) isSandbox() bool {
+	if a.paymentMode != "" {
+		return a.paymentMode == "test"
+	}
 	return !strings.Contains(a.stripeKey, "_live_")
 }

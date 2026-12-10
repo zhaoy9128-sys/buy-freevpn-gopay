@@ -29,6 +29,8 @@ const dukPayTestEndpoint = "https://pre-payment.dukpay.com/public/merchant"
 
 type dukPayConfig struct {
 	SecretID, ProductID string
+	Endpoint            string
+	Live                bool
 	MerchantPrivate     *rsa.PrivateKey
 	PlatformPublic      *rsa.PublicKey
 }
@@ -101,25 +103,48 @@ func decodeDukPayPublic(raw string) (*rsa.PublicKey, error) {
 	return pub, nil
 }
 
-func (a *app) loadDukPayConfig(ctx context.Context) (dukPayConfig, error) {
-	var cfg dukPayConfig
+func dukPaySettingsSource(test bool) (table, endpointSQL string) {
+	if test {
+		return "dukpay_test_settings", "'https://pre-payment.dukpay.com/public/merchant'::text"
+	}
+	return "dukpay_live_settings", "endpoint"
+}
+
+func validDukPayLiveEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != u.Hostname() || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.EscapedPath() != "/public/merchant" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	label, _, _ := strings.Cut(host, ".")
+	return strings.HasSuffix(host, ".dukpay.com") && !strings.HasPrefix(label, "pre-") &&
+		!strings.HasPrefix(label, "test") && !strings.HasPrefix(label, "sandbox") && host != "docs.dukpay.com"
+}
+
+func (a *app) loadDukPayConfig(ctx context.Context, test, requireEnabled bool) (dukPayConfig, error) {
+	cfg := dukPayConfig{Live: !test}
+	table, endpointSQL := dukPaySettingsSource(test)
+	label := "dukpay-" + modeForTest(test) + ":"
 	var sidEnc, privateEnc, publicEnc []byte
 	var enabled bool
-	err := a.db.QueryRowContext(ctx, "SELECT secret_id,merchant_private_key,platform_public_key,product_id,enabled FROM dukpay_test_settings WHERE id=true").Scan(&sidEnc, &privateEnc, &publicEnc, &cfg.ProductID, &enabled)
+	err := a.db.QueryRowContext(ctx, "SELECT secret_id,merchant_private_key,platform_public_key,product_id,enabled,"+endpointSQL+" FROM "+table+" WHERE id=true").Scan(&sidEnc, &privateEnc, &publicEnc, &cfg.ProductID, &enabled, &cfg.Endpoint)
 	if err != nil {
 		return cfg, err
 	}
-	if !enabled {
-		return cfg, errors.New("DukPay test channel is disabled")
+	if requireEnabled && !enabled {
+		return cfg, errors.New("DukPay channel is disabled")
 	}
-	if cfg.SecretID, err = openSetting(sidEnc, "dukpay-test:secret-id"); err != nil {
+	if !test && !validDukPayLiveEndpoint(cfg.Endpoint) {
+		return cfg, errors.New("DukPay live endpoint is missing or invalid")
+	}
+	if cfg.SecretID, err = openSetting(sidEnc, label+"secret-id"); err != nil {
 		return cfg, err
 	}
-	privateRaw, err := openSetting(privateEnc, "dukpay-test:merchant-private")
+	privateRaw, err := openSetting(privateEnc, label+"merchant-private")
 	if err != nil {
 		return cfg, err
 	}
-	publicRaw, err := openSetting(publicEnc, "dukpay-test:platform-public")
+	publicRaw, err := openSetting(publicEnc, label+"platform-public")
 	if err != nil {
 		return cfg, err
 	}
@@ -135,17 +160,122 @@ func (a *app) loadDukPayConfig(ctx context.Context) (dukPayConfig, error) {
 	return cfg, nil
 }
 
+type dukPaySettingsView struct {
+	Mode, Endpoint, WebhookURL, ProductID, MerchantPublic string
+	Enabled, Ready                                        bool
+}
+
+func (a *app) dukPaySettingsViews(ctx context.Context) []dukPaySettingsView {
+	views := make([]dukPaySettingsView, 0, 2)
+	for _, test := range []bool{true, false} {
+		mode := modeForTest(test)
+		table, endpointSQL := dukPaySettingsSource(test)
+		view := dukPaySettingsView{Mode: mode, WebhookURL: a.dukPayWebhookURL(test)}
+		if test {
+			view.Endpoint = dukPayTestEndpoint
+		}
+		var private []byte
+		err := a.db.QueryRowContext(ctx, "SELECT "+endpointSQL+",product_id,enabled,merchant_private_key FROM "+table+" WHERE id=true").Scan(&view.Endpoint, &view.ProductID, &view.Enabled, &private)
+		if err == nil && view.Enabled {
+			_, err = a.loadDukPayConfig(ctx, test, true)
+			view.Ready = err == nil
+		}
+		if !test && len(private) > 0 {
+			raw, err := openSetting(private, "dukpay-live:merchant-private")
+			if err == nil {
+				key, err := decodeDukPayPrivate(raw)
+				if err == nil {
+					der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+					if err == nil {
+						view.MerchantPublic = base64.StdEncoding.EncodeToString(der)
+					}
+				}
+			}
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+func (a *app) prepareDukPayLiveMerchantKey(ctx context.Context) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "INSERT INTO dukpay_live_settings(id) VALUES(true) ON CONFLICT DO NOTHING"); err != nil {
+		return err
+	}
+	var saved []byte
+	if err = tx.QueryRowContext(ctx, "SELECT merchant_private_key FROM dukpay_live_settings WHERE id=true FOR UPDATE").Scan(&saved); err != nil {
+		return err
+	}
+	if len(saved) != 0 {
+		raw, err := openSetting(saved, "dukpay-live:merchant-private")
+		if err != nil {
+			return err
+		}
+		if raw != "" {
+			if _, err = decodeDukPayPrivate(raw); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	sealed, err := sealSetting(base64.StdEncoding.EncodeToString(der), "dukpay-live:merchant-private")
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE dukpay_live_settings SET merchant_private_key=$1,updated_at=now() WHERE id=true", sealed); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES('prepare DukPay merchant public key','live')"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (a *app) saveDukPaySettings(w http.ResponseWriter, r *http.Request) {
 	if !boundedForm(w, r) {
 		return
 	}
 	ctx := r.Context()
+	mode := r.PostForm.Get("mode")
+	if mode == "" {
+		mode = "test"
+	}
+	if mode != "test" && mode != "live" {
+		http.Error(w, "DukPay 支付环境无效", 400)
+		return
+	}
+	test := mode == "test"
+	if r.PostForm.Get("action") == "generate_merchant_key" {
+		if test {
+			http.Error(w, "请选择 DukPay 正式环境", 400)
+			return
+		}
+		if err := a.prepareDukPayLiveMerchantKey(ctx); err != nil {
+			http.Error(w, "无法生成正式商户公钥", 503)
+			return
+		}
+		http.Redirect(w, r, a.prefix+"/admin/?view=payments&saved=1#dukpay-live", 303)
+		return
+	}
+	table, endpointSQL := dukPaySettingsSource(test)
+	label := "dukpay-" + mode + ":"
 	var oldSID, oldPrivate, oldPublic []byte
-	var oldProduct string
-	var oldEnabled bool
-	err := a.db.QueryRowContext(ctx, "SELECT secret_id,merchant_private_key,platform_public_key,product_id,enabled FROM dukpay_test_settings WHERE id=true").Scan(&oldSID, &oldPrivate, &oldPublic, &oldProduct, &oldEnabled)
+	var oldProduct, oldEndpoint string
+	err := a.db.QueryRowContext(ctx, "SELECT secret_id,merchant_private_key,platform_public_key,product_id,"+endpointSQL+" FROM "+table+" WHERE id=true").Scan(&oldSID, &oldPrivate, &oldPublic, &oldProduct, &oldEndpoint)
 	if errors.Is(err, sql.ErrNoRows) {
-		oldSID, oldPrivate, oldPublic, oldProduct, oldEnabled = nil, nil, nil, "", false
+		err = nil
 	} else if err != nil {
 		http.Error(w, "读取 DukPay 设置失败", 503)
 		return
@@ -159,15 +289,15 @@ func (a *app) saveDukPaySettings(w http.ResponseWriter, r *http.Request) {
 	}
 	sid := strings.TrimSpace(r.PostForm.Get("secret_id"))
 	if sid == "" {
-		sid = old(oldSID, "dukpay-test:secret-id")
+		sid = old(oldSID, label+"secret-id")
 	}
 	priv := strings.TrimSpace(r.PostForm.Get("merchant_private_key"))
 	if priv == "" {
-		priv = old(oldPrivate, "dukpay-test:merchant-private")
+		priv = old(oldPrivate, label+"merchant-private")
 	}
 	pub := strings.TrimSpace(r.PostForm.Get("platform_public_key"))
 	if pub == "" {
-		pub = old(oldPublic, "dukpay-test:platform-public")
+		pub = old(oldPublic, label+"platform-public")
 	}
 	product := strings.TrimSpace(r.PostForm.Get("product_id"))
 	if product == "" {
@@ -178,9 +308,24 @@ func (a *app) saveDukPaySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := r.PostForm.Get("enabled") == "1"
+	endpoint := strings.TrimSpace(r.PostForm.Get("endpoint"))
+	if endpoint == "" {
+		endpoint = oldEndpoint
+	}
+	if !test && endpoint != "" {
+		u, parseErr := url.Parse(endpoint)
+		if parseErr == nil && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" {
+			u.Path = "/public/merchant"
+			endpoint = u.String()
+		}
+	}
+	if !test && (enabled || endpoint != "") && !validDukPayLiveEndpoint(endpoint) {
+		http.Error(w, "请填写 DukPay 提供的正式 HTTPS API 地址，路径为 /public/merchant", 400)
+		return
+	}
 	if enabled {
 		if len(sid) < 8 || len(sid) > 128 || strings.ContainsAny(sid, "\r\n ,") {
-			http.Error(w, "请填写 DukPay 测试 SecretId", 400)
+			http.Error(w, "请填写当前环境的 DukPay SecretID", 400)
 			return
 		}
 		if _, err = decodeDukPayPrivate(priv); err != nil {
@@ -192,17 +337,17 @@ func (a *app) saveDukPaySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sidBlob, e := sealSetting(sid, "dukpay-test:secret-id")
+	sidBlob, e := sealSetting(sid, label+"secret-id")
 	if e != nil {
 		http.Error(w, "密钥加密失败", 503)
 		return
 	}
-	privBlob, e := sealSetting(priv, "dukpay-test:merchant-private")
+	privBlob, e := sealSetting(priv, label+"merchant-private")
 	if e != nil {
 		http.Error(w, "密钥加密失败", 503)
 		return
 	}
-	pubBlob, e := sealSetting(pub, "dukpay-test:platform-public")
+	pubBlob, e := sealSetting(pub, label+"platform-public")
 	if e != nil {
 		http.Error(w, "密钥加密失败", 503)
 		return
@@ -213,9 +358,15 @@ func (a *app) saveDukPaySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	_, e = tx.ExecContext(ctx, "INSERT INTO dukpay_test_settings(id,secret_id,merchant_private_key,platform_public_key,product_id,enabled,updated_at) VALUES(true,$1,$2,$3,$4,$5,now()) ON CONFLICT(id) DO UPDATE SET secret_id=EXCLUDED.secret_id,merchant_private_key=EXCLUDED.merchant_private_key,platform_public_key=EXCLUDED.platform_public_key,product_id=EXCLUDED.product_id,enabled=EXCLUDED.enabled,updated_at=now()", sidBlob, privBlob, pubBlob, product, enabled)
+	columns, values, update := "", "", ""
+	args := []any{sidBlob, privBlob, pubBlob, product, enabled}
+	if !test {
+		columns, values, update = ",endpoint", ",$6", ",endpoint=EXCLUDED.endpoint"
+		args = append(args, endpoint)
+	}
+	_, e = tx.ExecContext(ctx, "INSERT INTO "+table+"(id,secret_id,merchant_private_key,platform_public_key,product_id,enabled,updated_at"+columns+") VALUES(true,$1,$2,$3,$4,$5,now()"+values+") ON CONFLICT(id) DO UPDATE SET secret_id=EXCLUDED.secret_id,merchant_private_key=EXCLUDED.merchant_private_key,platform_public_key=EXCLUDED.platform_public_key,product_id=EXCLUDED.product_id,enabled=EXCLUDED.enabled,updated_at=now()"+update, args...)
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES('update DukPay test settings',$1)", "enabled="+strconv.FormatBool(enabled))
+		_, e = tx.ExecContext(ctx, "INSERT INTO audit(action,detail) VALUES('update DukPay settings',$1)", mode+" enabled="+strconv.FormatBool(enabled))
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -316,7 +467,14 @@ func (a *app) dukPayCall(ctx context.Context, cfg dukPayConfig, api string, plai
 	if err != nil {
 		return nil, "", "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", dukPayTestEndpoint, bytes.NewReader(body))
+	endpoint := dukPayTestEndpoint
+	if cfg.Live {
+		if !validDukPayLiveEndpoint(cfg.Endpoint) {
+			return nil, "", "", errors.New("invalid DukPay live endpoint")
+		}
+		endpoint = cfg.Endpoint
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -331,7 +489,7 @@ func (a *app) dukPayCall(ctx context.Context, cfg dukPayConfig, api string, plai
 	}
 	resp, err := a.hc.Do(req)
 	if err != nil {
-		return nil, requestKey, timestamp, errors.New("DukPay test API network error")
+		return nil, requestKey, timestamp, errors.New("DukPay API network error")
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -339,7 +497,7 @@ func (a *app) dukPayCall(ctx context.Context, cfg dukPayConfig, api string, plai
 		return nil, requestKey, timestamp, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, requestKey, timestamp, fmt.Errorf("DukPay test API HTTP %d", resp.StatusCode)
+		return nil, requestKey, timestamp, fmt.Errorf("DukPay API HTTP %d", resp.StatusCode)
 	}
 	var providerError struct {
 		Code    json.Number `json:"code"`
@@ -449,9 +607,31 @@ func dukPayProperties(channel, ip, description, userAgent, phone string) map[str
 	return properties
 }
 
+func dukPayScopedID(test bool, id string) string {
+	if !test && id != "" {
+		return "live:" + id
+	}
+	return id
+}
+
+func dukPayUnscopedID(test bool, id string) string {
+	if !test {
+		return strings.TrimPrefix(id, "live:")
+	}
+	return id
+}
+
+func (a *app) dukPayWebhookURL(test bool) string {
+	path := "/dukpay/webhook"
+	if !test {
+		path += "/live"
+	}
+	return a.base + a.prefix + path
+}
+
 func (a *app) openDukPay(ctx context.Context, o order, channel string, properties map[string]string, cfg dukPayConfig) (string, error) {
-	if !o.TestMode || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
-		return "", errors.New("DukPay requires a USD/RUB test API order")
+	if o.TestMode == cfg.Live || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
+		return "", errors.New("DukPay requires a USD/RUB API order for this environment")
 	}
 	businessNo := "GP" + strconv.FormatInt(o.ID, 10)
 	res, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_payments(order_id,business_no,status,channel,next_check) VALUES($1,$2,'creating',$3,now()+interval '30 seconds') ON CONFLICT(order_id) DO NOTHING", o.ID, businessNo, channel)
@@ -470,7 +650,7 @@ func (a *app) openDukPay(ctx context.Context, o order, channel string, propertie
 		return payURL, nil
 	}
 	if inserted == 0 {
-		if err = a.confirmDukPay(ctx, businessNo); err == nil {
+		if err = a.confirmDukPay(ctx, businessNo, o.TestMode); err == nil {
 			if a.db.QueryRowContext(ctx, "SELECT payment_url FROM dukpay_payments WHERE order_id=$1", o.ID).Scan(&payURL) == nil && dukPayCheckoutURL(payURL) {
 				return payURL, nil
 			}
@@ -480,7 +660,7 @@ func (a *app) openDukPay(ctx context.Context, o order, channel string, propertie
 	defer func() {
 		a.db.ExecContext(context.Background(), "UPDATE dukpay_payments SET status='unknown',next_check=now()+interval '15 seconds' WHERE order_id=$1 AND status='creating'", o.ID)
 	}()
-	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.base + a.prefix + "/dukpay/webhook", "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": properties}
+	plain := map[string]any{"businessNo": businessNo, "country": "RUS", "paymentMethod": channel, "currency": strings.ToUpper(o.Currency), "orderAmount": apiMoney(o.Amount), "callbackUrl": a.dukPayWebhookURL(o.TestMode), "redirectUrl": a.base + a.prefix + "/dukpay/return?key=" + url.QueryEscape(o.Key), "properties": properties}
 	response, _, _, err := a.dukPayCall(ctx, cfg, "orderCreateV2", plain)
 	if err != nil {
 		a.db.ExecContext(ctx, "UPDATE dukpay_payments SET status='unknown',last_result=$2,next_check=now()+interval '15 seconds',updated_at=now() WHERE order_id=$1 AND status='creating'", o.ID, err.Error())
@@ -495,7 +675,7 @@ func (a *app) openDukPay(ctx context.Context, o order, channel string, propertie
 	if json.Unmarshal(result.ChannelAttrs, &attrs) != nil || result.OrderNo == "" || (result.BusinessNo != "" && result.BusinessNo != businessNo) || amountErr != nil || amount != o.Amount || strings.ToLower(result.Currency) != o.Currency || result.Status != "init" || !dukPayCheckoutURL(attrs.CheckoutURL) {
 		return "", errors.New("DukPay order response did not match the request")
 	}
-	_, err = a.db.ExecContext(ctx, "UPDATE dukpay_payments SET order_no=$2,payment_url=$3,status=CASE WHEN status IN ('success','failed') THEN status ELSE 'init' END,last_result='DukPay test order initialized',next_check=now()+interval '30 seconds',updated_at=now() WHERE order_id=$1 AND (order_no IS NULL OR order_no=$2)", o.ID, result.OrderNo, attrs.CheckoutURL)
+	_, err = a.db.ExecContext(ctx, "UPDATE dukpay_payments SET order_no=$2,payment_url=$3,status=CASE WHEN status IN ('success','failed') THEN status ELSE 'init' END,last_result='DukPay order initialized',next_check=now()+interval '30 seconds',updated_at=now() WHERE order_id=$1 AND (order_no IS NULL OR order_no=$2)", o.ID, dukPayScopedID(o.TestMode, result.OrderNo), attrs.CheckoutURL)
 	if err != nil {
 		return "", err
 	}
@@ -527,7 +707,7 @@ func (a *app) dukPayQuery(ctx context.Context, cfg dukPayConfig, businessNo stri
 	return one, sql.ErrNoRows
 }
 
-func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData) error {
+func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData, test bool) error {
 	if data.BusinessNo == "" || data.OrderNo == "" || (data.Status != "success" && data.Status != "failed" && data.Status != "init") {
 		return errors.New("invalid DukPay status")
 	}
@@ -545,16 +725,16 @@ func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData) error
 	if err != nil {
 		return err
 	}
-	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode AND api_client_id IS NOT NULL FOR UPDATE", id))
+	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND api_client_id IS NOT NULL FOR UPDATE", id, test))
 	if err != nil {
 		return err
 	}
 	amount, e := parseAPIAmount(data.OrderAmount.String())
-	if e != nil || o.Method != "dukpay" || amount != o.Amount || strings.ToLower(data.Currency) != o.Currency || (savedOrder.String != "" && savedOrder.String != data.OrderNo) {
+	if e != nil || o.Method != "dukpay" || amount != o.Amount || strings.ToLower(data.Currency) != o.Currency || (savedOrder.String != "" && savedOrder.String != dukPayScopedID(test, data.OrderNo)) {
 		return errors.New("DukPay payment does not match the saved order")
 	}
 	if savedOrder.String == "" {
-		if _, err = tx.ExecContext(ctx, "UPDATE dukpay_payments SET order_no=$2 WHERE order_id=$1", id, data.OrderNo); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE dukpay_payments SET order_no=$2 WHERE order_id=$1", id, dukPayScopedID(test, data.OrderNo)); err != nil {
 			return err
 		}
 	}
@@ -588,8 +768,8 @@ func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData) error
 	return tx.Commit()
 }
 
-func (a *app) confirmDukPay(ctx context.Context, businessNo string) error {
-	cfg, err := a.loadDukPayConfig(ctx)
+func (a *app) confirmDukPay(ctx context.Context, businessNo string, test bool) error {
+	cfg, err := a.loadDukPayConfig(ctx, test, false)
 	if err != nil {
 		return err
 	}
@@ -597,11 +777,15 @@ func (a *app) confirmDukPay(ctx context.Context, businessNo string) error {
 	if err != nil {
 		return err
 	}
-	return a.applyDukPayStatus(ctx, data)
+	return a.applyDukPayStatus(ctx, data, test)
 }
 
 func (a *app) dukpayWebhook(w http.ResponseWriter, r *http.Request) {
-	cfg, err := a.loadDukPayConfig(r.Context())
+	a.dukpayWebhookMode(w, r, true)
+}
+
+func (a *app) dukpayWebhookMode(w http.ResponseWriter, r *http.Request, test bool) {
+	cfg, err := a.loadDukPayConfig(r.Context(), test, false)
 	if err != nil {
 		http.Error(w, "DukPay callback unavailable", 503)
 		return
@@ -633,7 +817,7 @@ func (a *app) dukpayWebhook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid callback fields", 400)
 			return
 		}
-		if err := a.applyDukPaySubscriptionCharge(r.Context(), charge); err != nil {
+		if err := a.applyDukPaySubscriptionCharge(r.Context(), charge, test); err != nil {
 			http.Error(w, "Callback not processed", 503)
 			return
 		}
@@ -645,7 +829,7 @@ func (a *app) dukpayWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid callback fields", 400)
 		return
 	}
-	if err = a.applyDukPayStatus(r.Context(), data); err != nil {
+	if err = a.applyDukPayStatus(r.Context(), data, test); err != nil {
 		http.Error(w, "Callback not processed", 503)
 		return
 	}
@@ -659,9 +843,9 @@ func (a *app) dukpayReturn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var business string
-	if err := a.db.QueryRowContext(r.Context(), "SELECT d.business_no FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE o.checkout_key=$1 AND o.test_mode AND o.api_client_id IS NOT NULL", key).Scan(&business); err == nil {
+	if err := a.db.QueryRowContext(r.Context(), "SELECT d.business_no FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE o.checkout_key=$1 AND o.test_mode=$2 AND o.api_client_id IS NOT NULL", key, a.isSandbox()).Scan(&business); err == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		_ = a.confirmDukPay(ctx, business)
+		_ = a.confirmDukPay(ctx, business, a.isSandbox())
 		cancel()
 	}
 	http.Redirect(w, r, a.receiptURL(key), http.StatusSeeOther)
@@ -671,9 +855,10 @@ func (a *app) runDukPayChecks() {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 		var business string
-		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('creating','init','unknown') AND d.next_check<=now() AND o.status='pending' AND o.test_mode ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no`).Scan(&business)
+		var test bool
+		err := a.db.QueryRowContext(ctx, `WITH n AS (SELECT d.order_id,o.test_mode FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE d.status IN ('creating','init','unknown') AND d.next_check<=now() AND o.status='pending' AND ($1 OR o.test_mode) ORDER BY d.next_check LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE dukpay_payments d SET next_check=now()+interval '30 seconds' FROM n WHERE d.order_id=n.order_id RETURNING d.business_no,n.test_mode`, a.prefix == "").Scan(&business, &test)
 		if err == nil {
-			if e := a.confirmDukPay(ctx, business); e != nil {
+			if e := a.confirmDukPay(ctx, business, test); e != nil {
 				a.db.ExecContext(ctx, "UPDATE dukpay_payments SET last_result=CASE WHEN last_result='' THEN 'DukPay status query failed' ELSE last_result END,next_check=now()+interval '60 seconds' WHERE business_no=$1", business)
 			}
 		}

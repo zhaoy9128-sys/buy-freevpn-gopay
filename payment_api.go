@@ -235,7 +235,7 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_channel_fields", "Additional buyer details are only supported by the matching DukPay endpoint")
 		return
 	}
-	err = a.reservePaymentAPI(r.Context(), c.ID, body, amount, interval, count)
+	o, err := a.reservePaymentAPI(r.Context(), c.ID, body, amount, interval, count)
 	if errors.Is(err, errAPIPaymentInputChanged) {
 		apiError(w, 409, "idempotency_conflict", "This request_id already uses different payment details")
 		return
@@ -246,11 +246,6 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		apiError(w, 503, "storage_unavailable", "Unable to reserve payment")
-		return
-	}
-	o, err := scanOrder(a.db.QueryRowContext(r.Context(), "SELECT "+orderFields+" FROM orders WHERE api_client_id=$1 AND external_checkout_id=$2 AND test_mode=$3", c.ID, body.RequestID, a.isSandbox()))
-	if err != nil {
-		apiError(w, 503, "storage_unavailable", "Unable to load payment")
 		return
 	}
 	if o.Name != body.Product || o.Slug != body.ProductCode || o.Email != body.Email || o.Amount != amount || o.Currency != body.Currency || o.APIRequestedMethod != body.Method || o.Region != body.Region || o.ClientIP != body.ClientIP || o.Period != interval || o.Interval != count || o.Device != body.DeviceID {
@@ -264,6 +259,14 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	if o.Status != "pending" {
 		apiError(w, 409, "payment_closed", "This payment is closed; use a new request_id for a new purchase")
 		return
+	}
+	if o.TestMode != a.isSandbox() {
+		snapshot, configErr := a.snapshotForOrderMode(r.Context(), o.TestMode)
+		if configErr != nil {
+			apiError(w, 503, "not_configured", "Payment environment is unavailable")
+			return
+		}
+		a = &snapshot
 	}
 	method, region, source, buyerIP := o.Method, o.DetectedRegion, o.RegionSource, o.ClientIP
 	if method == "" {
@@ -288,7 +291,7 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if !a.ready() {
-		apiError(w, 503, "not_configured", "Stripe test payments are not configured")
+		apiError(w, 503, "not_configured", "Stripe payments are not configured for this environment")
 		return
 	}
 	var claimed int64
@@ -307,9 +310,9 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if direct.Code != "" || provider == "dukpay-subscription" {
-		cfg, err := a.loadDukPayConfig(r.Context())
+		cfg, err := a.loadDukPayConfig(r.Context(), o.TestMode, true)
 		if err != nil {
-			apiError(w, 503, "not_configured", "DukPay test payments are not configured")
+			apiError(w, 503, "not_configured", "DukPay payments are not configured for this environment")
 			return
 		}
 		var link string
@@ -327,8 +330,8 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if method == "dukpay" {
 		if !dukPayCheckoutURL(o.ProviderURL) {
-			if _, err := a.loadDukPayConfig(r.Context()); err != nil {
-				apiError(w, 503, "not_configured", "DukPay test payments are not configured")
+			if _, err := a.loadDukPayConfig(r.Context(), o.TestMode, true); err != nil {
+				apiError(w, 503, "not_configured", "DukPay payments are not configured for this environment")
 				return
 			}
 		}
@@ -411,12 +414,8 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	method := hostedPaymentMethod(o, region)
 	ready := method == "stripe" && a.ready()
-	data := map[string]any{"Order": o, "Key": key, "Region": region, "Method": method, "ProviderName": "Stripe test checkout", "Ready": ready}
+	data := map[string]any{"Order": o, "Key": key, "Region": region, "Method": method, "ProviderName": "Stripe checkout", "Ready": ready}
 	if method == "dukpay" {
-		if !o.TestMode {
-			http.Error(w, "DukPay is available in test mode only", 409)
-			return
-		}
 		if dukPayCheckoutURL(o.ProviderURL) {
 			http.Redirect(w, r, o.ProviderURL, 303)
 			return
@@ -449,7 +448,7 @@ func (a *app) hostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		data["Channels"] = options
 		data["CanPay"] = canPay
 		data["ChannelLocked"] = selected != ""
-		data["ProviderName"] = "DukPay test checkout"
+		data["ProviderName"] = "DukPay checkout"
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if method == "dukpay" {
@@ -488,10 +487,6 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 	region, ip, source := resolvePaymentRegion(r.Context(), r, o)
 	method := hostedPaymentMethod(o, region)
 	if method == "dukpay" {
-		if !o.TestMode {
-			http.Error(w, "DukPay is available in test mode only", 409)
-			return
-		}
 		if dukPayCheckoutURL(o.ProviderURL) {
 			respond(w, 200, map[string]string{"url": o.ProviderURL})
 			return
@@ -523,9 +518,9 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Buyer IP is required for Russian payments", 400)
 			return
 		}
-		cfg, err := a.loadDukPayConfig(r.Context())
+		cfg, err := a.loadDukPayConfig(r.Context(), o.TestMode, true)
 		if err != nil {
-			http.Error(w, "DukPay test configuration is incomplete", 503)
+			http.Error(w, "DukPay configuration is incomplete for this environment", 503)
 			return
 		}
 		result, err := a.db.ExecContext(r.Context(), "UPDATE orders SET payment_method='dukpay',detected_region=$2,region_source=$3 WHERE id=$1 AND status='pending' AND payment_method IN ('','dukpay')", o.ID, region, source)
@@ -551,7 +546,7 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.ready() {
-		http.Error(w, "Stripe test payments are not configured", 503)
+		http.Error(w, "Stripe payments are not configured for this environment", 503)
 		return
 	}
 	var claimed int64
@@ -563,7 +558,7 @@ func (a *app) startHostedAPIPayment(w http.ResponseWriter, r *http.Request) {
 	o.Method = "stripe"
 	s, err := a.checkoutSession(r.Context(), o)
 	if err != nil {
-		http.Error(w, "Unable to initialize Stripe test checkout", 502)
+		http.Error(w, "Unable to initialize Stripe checkout", 502)
 		return
 	}
 	respond(w, 200, map[string]string{"url": s.URL})

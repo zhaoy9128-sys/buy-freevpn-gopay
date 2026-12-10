@@ -155,11 +155,11 @@ func (a *app) apiPaymentMethods(o order, region string) []paymentChoice {
 // DukPay V2 requires an RSA merchant private key and DukPay platform public
 // key in addition to SecretId. A shared SecretKey alone cannot sign/encrypt V2.
 func (a *app) dukpayReady(test bool) bool {
-	if !test || a.db == nil {
+	if a.db == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := a.loadDukPayConfig(ctx)
+	_, err := a.loadDukPayConfig(ctx, test, true)
 	return err == nil
 }
