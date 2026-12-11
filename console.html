@@ -307,7 +307,7 @@
             <form class="field-grid plan-form" action="{{$.Prefix}}/admin/plan" method="post">
               {{template "return-fields" $}}<input name="id" type="hidden" value="{{$p.ID}}">
               <label>套餐 ID<input name="scheme" value="{{.Scheme}}" readonly required></label>
-              <label>支付商品编码<input name="product_code" value="{{.ProductCode}}" maxlength="128"><small>同步到中台，并用于付款订单商品编码。</small></label>
+              <label>支付商品编码<input name="product_code" value="{{.ProductCode}}" maxlength="128"><small>作为付款通知的 SKU。中台商品目录按套餐 ID 同步。</small></label>
               <label>周期<select name="period"><option value="week" {{if eq .Period "week"}}selected{{end}}>周</option><option value="month" {{if eq .Period "month"}}selected{{end}}>月</option><option value="year" {{if eq .Period "year"}}selected{{end}}>年</option></select></label>
               <label>间隔<input name="interval" type="number" min="1" value="{{.Interval}}" required></label>
               <label>价格（最小货币单位）<input name="amount" type="number" min="1" value="{{.Amount}}" required></label>
@@ -318,7 +318,7 @@
             <details class="add-product"><summary>＋ 新增套餐</summary>
             <form class="field-grid" action="{{.Prefix}}/admin/plan" method="post">
               {{template "return-fields" .}}<input name="id" type="hidden" value="{{$p.ID}}">
-              <label>订阅首期优惠（%）<input name="first_discount_percent" type="number" min="0" max="99" value="0" required></label><label>套餐 ID<input name="scheme" required></label><label>支付商品编码<input name="product_code" maxlength="128"><small>同步到中台，并用于付款订单商品编码。</small></label><label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
+              <label>订阅首期优惠（%）<input name="first_discount_percent" type="number" min="0" max="99" value="0" required></label><label>套餐 ID<input name="scheme" required></label><label>支付商品编码<input name="product_code" maxlength="128"><small>作为付款通知的 SKU。中台商品目录按套餐 ID 同步。</small></label><label>周期<select name="period"><option value="week">周</option><option value="month">月</option><option value="year">年</option></select></label>
               <label>间隔（季度填 3 月）<input name="interval" type="number" min="1" value="1" required></label><label>价格（最小货币单位）<input name="amount" type="number" min="1" required></label>
               <label class="checkbox"><input name="active" type="checkbox" value="1" checked>启用</label><button class="button" type="submit">新增套餐</button>
             </form></details>

@@ -62,7 +62,7 @@ func TestCatalogPayloadIncludesPlansAliasesAndVersion(t *testing.T) {
 		t.Fatalf("catalog aliases missing: %s", body)
 	}
 	plans := productData["plans"].([]any)
-	if len(plans) != 1 || plans[0].(map[string]any)["first_payment_amount_minor"] != float64(209) || plans[0].(map[string]any)["scheme_id"] != "goxvpn-week-2.99" {
+	if len(plans) != 1 || plans[0].(map[string]any)["first_payment_amount_minor"] != float64(209) || plans[0].(map[string]any)["scheme_id"] != "week_1" {
 		t.Fatalf("catalog plan or introductory price is incorrect: %s", body)
 	}
 }

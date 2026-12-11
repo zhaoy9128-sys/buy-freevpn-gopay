@@ -138,13 +138,9 @@ func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) 
 	links.OneTimeWeb, links.OneTimeApp = catalogPaymentLinks(siteURL, p, "", p.OneTime)
 	plans := make([]catalogPlan, 0, len(p.Plans))
 	for _, plan := range p.Plans {
-		scheme := plan.Scheme
-		if plan.ProductCode != "" {
-			scheme = plan.ProductCode
-		}
-		web, app := catalogPaymentLinks(siteURL, p, scheme, plan.Active)
+		web, app := catalogPaymentLinks(siteURL, p, plan.Scheme, plan.Active)
 		plans = append(plans, catalogPlan{
-			SchemeID: scheme, Period: plan.Period, Interval: plan.Interval,
+			SchemeID: plan.Scheme, Period: plan.Period, Interval: plan.Interval,
 			AmountMinor: plan.Amount, FirstPaymentAmountMinor: firstPaymentAmount(plan.Amount, plan.FirstDiscount),
 			FirstDiscountPercent: plan.FirstDiscount, Active: plan.Active,
 			PaymentLinks: catalogPlanLinks{Web: web, App: app},
