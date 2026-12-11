@@ -46,6 +46,7 @@ type catalogPlanLinks struct {
 
 type catalogPlan struct {
 	SchemeID                string           `json:"scheme_id"`
+	ProductCode             string           `json:"product_code,omitempty"`
 	Period                  string           `json:"period"`
 	Interval                int              `json:"interval"`
 	AmountMinor             int64            `json:"amount_minor"`
@@ -140,7 +141,7 @@ func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) 
 	for _, plan := range p.Plans {
 		web, app := catalogPaymentLinks(siteURL, p, plan.Scheme, plan.Active)
 		plans = append(plans, catalogPlan{
-			SchemeID: plan.Scheme, Period: plan.Period, Interval: plan.Interval,
+			SchemeID: plan.Scheme, ProductCode: plan.ProductCode, Period: plan.Period, Interval: plan.Interval,
 			AmountMinor: plan.Amount, FirstPaymentAmountMinor: firstPaymentAmount(plan.Amount, plan.FirstDiscount),
 			FirstDiscountPercent: plan.FirstDiscount, Active: plan.Active,
 			PaymentLinks: catalogPlanLinks{Web: web, App: app},
@@ -176,13 +177,13 @@ func (a *app) loadCatalogSnapshot(ctx context.Context, productID int64) (catalog
 	if err != nil {
 		return catalogSyncSnapshot{}, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT scheme,period,interval_count,amount,active,first_discount_percent FROM plans WHERE product_id=$1 ORDER BY scheme", productID)
+	rows, err := tx.QueryContext(ctx, "SELECT scheme,period,interval_count,amount,active,first_discount_percent,product_code FROM plans WHERE product_id=$1 ORDER BY scheme", productID)
 	if err != nil {
 		return catalogSyncSnapshot{}, err
 	}
 	for rows.Next() {
 		var plan plan
-		if err = rows.Scan(&plan.Scheme, &plan.Period, &plan.Interval, &plan.Amount, &plan.Active, &plan.FirstDiscount); err != nil {
+		if err = rows.Scan(&plan.Scheme, &plan.Period, &plan.Interval, &plan.Amount, &plan.Active, &plan.FirstDiscount, &plan.ProductCode); err != nil {
 			rows.Close()
 			return catalogSyncSnapshot{}, err
 		}

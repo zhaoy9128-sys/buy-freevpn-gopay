@@ -14,7 +14,7 @@ func checkoutBrand(name string) string {
 }
 
 func isShadowGo(slug, name string) bool {
-	return strings.HasPrefix(slug, "shadowgovpn-") || strings.EqualFold(checkoutBrand(name), "ShadowGoVPN")
+	return strings.HasPrefix(slug, "shadowgovpn-") || strings.HasPrefix(slug, "shadowgo-") || strings.EqualFold(checkoutBrand(name), "ShadowGoVPN")
 }
 func billingCycle(n int, period string) string {
 	if n == 1 {

@@ -239,16 +239,17 @@ func (a *app) savePlan(w http.ResponseWriter, r *http.Request) {
 	n, e2 := strconv.Atoi(v.Get("interval"))
 	amount, e3 := strconv.ParseInt(v.Get("amount"), 10, 64)
 	period, scheme := v.Get("period"), v.Get("scheme")
+	productCode := strings.TrimSpace(v.Get("product_code"))
 	discount, e4 := strconv.Atoi(v.Get("first_discount_percent"))
 	if v.Get("first_discount_percent") == "" {
 		discount, e4 = 0, nil
 	}
 	validInterval := map[string]int{"week": 52, "month": 36, "year": 3}
-	if e4 != nil || discount < 0 || discount > 99 || (discount > 0 && firstPaymentAmount(amount, discount) < 1) || e1 != nil || id < 1 || e2 != nil || n < 1 || n > validInterval[period] || e3 != nil || amount < 1 || amount > 99999999 || !idRE.MatchString(scheme) {
+	if e4 != nil || discount < 0 || discount > 99 || (discount > 0 && firstPaymentAmount(amount, discount) < 1) || e1 != nil || id < 1 || e2 != nil || n < 1 || n > validInterval[period] || e3 != nil || amount < 1 || amount > 99999999 || !idRE.MatchString(scheme) || (productCode != "" && !apiRequestRE.MatchString(productCode)) {
 		http.Error(w, "Invalid plan data", 400)
 		return
 	}
-	a.mutate(w, r, "save plan", strconv.FormatInt(id, 10)+"/"+scheme, "INSERT INTO plans(product_id,scheme,period,interval_count,amount,active,first_discount_percent) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(product_id,scheme) DO UPDATE SET period=EXCLUDED.period,interval_count=EXCLUDED.interval_count,amount=EXCLUDED.amount,active=EXCLUDED.active,first_discount_percent=EXCLUDED.first_discount_percent", id, scheme, period, n, amount, v.Get("active") == "1", discount)
+	a.mutate(w, r, "save plan", strconv.FormatInt(id, 10)+"/"+scheme, "INSERT INTO plans(product_id,scheme,period,interval_count,amount,active,first_discount_percent,product_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(product_id,scheme) DO UPDATE SET period=EXCLUDED.period,interval_count=EXCLUDED.interval_count,amount=EXCLUDED.amount,active=EXCLUDED.active,first_discount_percent=EXCLUDED.first_discount_percent,product_code=EXCLUDED.product_code", id, scheme, period, n, amount, v.Get("active") == "1", discount, productCode)
 }
 
 func (a *app) saveWebsite(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +364,7 @@ func importLegacy(db *sql.DB, input io.Reader) error {
 			return err
 		}
 		for _, pl := range p.Plans {
-			_, err = tx.Exec("INSERT INTO plans(product_id,scheme,period,interval_count,amount) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", p.ID, pl.Scheme, pl.Period, pl.Interval, pl.Amount)
+			_, err = tx.Exec("INSERT INTO plans(product_id,scheme,period,interval_count,amount,product_code) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", p.ID, pl.Scheme, pl.Period, pl.Interval, pl.Amount, pl.ProductCode)
 			if err != nil {
 				return err
 			}

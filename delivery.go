@@ -156,7 +156,10 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 		ord["allow_test_entitlements"] = o.allowsTestEntitlements()
 		ord["product_mapping"], ord["checkout_source"], ord["billing_email"] = "product_slug", o.Source, o.MiddlewareBillingEmail()
 		ord["payment_method"], ord["payment_method_title"], ord["customer_id"] = o.Method, adminMethodLabel(o.Method), 0
-		items["product_key"], items["product_id"], items["variation_id"], items["name"], items["sku"] = o.Slug, o.ProductID, 0, o.Name, ""
+		items["product_key"], items["product_id"], items["variation_id"], items["name"], items["sku"] = o.Slug, o.ProductID, 0, o.Name, o.ProductCode
+		if o.ProductCode != "" {
+			items["product_code"] = o.ProductCode
+		}
 		items["purchase_type"], items["is_subscription"], items["billing"], items["billing_period"], items["billing_interval"], items["scheme_id"] = mode, sub, billing, o.Period, o.Interval, o.Scheme
 		payload["time"], payload["trigger"] = paid, "completed"
 		siteName := os.Getenv("GOPAY_SITE_NAME")

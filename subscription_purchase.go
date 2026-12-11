@@ -45,9 +45,9 @@ func (a *app) reserveOrder(ctx context.Context, o order, test bool) error {
 			return errDuplicateSubscription
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent,allow_test_entitlements)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,($17 AND s.allow_test_entitlements)
-		FROM payment_settings s WHERE s.id=true ON CONFLICT(checkout_key) DO NOTHING`, o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, test, o.RecurringAmount, o.FirstDiscount)
+	_, err = tx.ExecContext(ctx, `INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent,allow_test_entitlements,catalog_product_code)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,($17 AND s.allow_test_entitlements),$20
+		FROM payment_settings s WHERE s.id=true ON CONFLICT(checkout_key) DO NOTHING`, o.Key, o.ProductID, o.Slug, o.Name, o.Image, o.Amount, o.Currency, o.Source, o.Email, o.UserID, o.Device, o.Origin, o.ExternalID, o.Scheme, o.Period, o.Interval, test, o.RecurringAmount, o.FirstDiscount, o.ProductCode)
 	if err != nil {
 		return err
 	}

@@ -31,8 +31,10 @@ CREATE TABLE IF NOT EXISTS plans (
     interval_count integer NOT NULL CHECK (interval_count BETWEEN 1 AND 52),
     amount bigint NOT NULL CHECK (amount > 0),
     active boolean NOT NULL DEFAULT true,
+    product_code text NOT NULL DEFAULT '',
     PRIMARY KEY (product_id, scheme)
 );
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS product_code text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS product_slug_aliases (
     slug text PRIMARY KEY,
     product_id bigint NOT NULL REFERENCES products(id)
@@ -179,6 +181,8 @@ CREATE TABLE IF NOT EXISTS order_refunds (
 CREATE INDEX IF NOT EXISTS order_refunds_order ON order_refunds(order_id);
 CREATE INDEX IF NOT EXISTS order_refunds_next ON order_refunds(next_at) WHERE sync_status IN ('queued','sending');
 ALTER TABLE plans ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0 CHECK(first_discount_percent BETWEEN 0 AND 99);
+CREATE UNIQUE INDEX IF NOT EXISTS plans_product_code_unique ON plans(product_code) WHERE product_code <> '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS catalog_product_code text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS recurring_amount bigint NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS first_discount_percent integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS discount_coupons (

@@ -43,7 +43,7 @@ func TestAdminViewsRenderOneSection(t *testing.T) {
 func TestProductEditorKeepsIDAndAllowsSlug(t *testing.T) {
 	data := map[string]any{"View": "products", "Editor": true, "Return": "/admin/?page=2&q=plan&view=products",
 		"EditProduct": product{ID: 123, Slug: "existing-plan", Name: "Plan", Currency: "usd", Amount: 699,
-			Plans: []plan{{Scheme: "month", Period: "month", Interval: 1, Amount: 699, Active: false}}}}
+			Plans: []plan{{Scheme: "month", Period: "month", Interval: 1, Amount: 699, Active: false, ProductCode: "plan-code-699"}}}}
 	var out bytes.Buffer
 	if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
 		t.Fatal(err)
@@ -62,6 +62,9 @@ func TestProductEditorKeepsIDAndAllowsSlug(t *testing.T) {
 	}
 	if !strings.Contains(body, `value="month" readonly`) {
 		t.Fatal("existing plan not rendered")
+	}
+	if !strings.Contains(body, `name="product_code" value="plan-code-699"`) {
+		t.Fatal("plan product code not rendered")
 	}
 	if strings.Contains(body, `name="active" value="1" type="checkbox" checked`) {
 		t.Fatal("inactive plan unexpectedly enabled")

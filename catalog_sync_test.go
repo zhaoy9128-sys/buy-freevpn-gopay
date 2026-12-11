@@ -38,7 +38,7 @@ func TestCatalogPayloadIncludesPlansAliasesAndVersion(t *testing.T) {
 		Product: product{
 			Slug: "goxvpn-vip-week", Name: "GOXVPN VIP", Image: "https://buy.freevpn.fyi/media/products/vip.jpg",
 			Currency: "usd", Amount: 299, OneTime: true, Active: true,
-			Plans: []plan{{Scheme: "week_1", Period: "week", Interval: 1, Amount: 299, Active: true, FirstDiscount: 30}},
+			Plans: []plan{{Scheme: "week_1", Period: "week", Interval: 1, Amount: 299, Active: true, FirstDiscount: 30, ProductCode: "goxvpn-week-2.99"}},
 		},
 		Aliases: []string{"old-goxvpn-vip-week"},
 	}
@@ -62,8 +62,17 @@ func TestCatalogPayloadIncludesPlansAliasesAndVersion(t *testing.T) {
 		t.Fatalf("catalog aliases missing: %s", body)
 	}
 	plans := productData["plans"].([]any)
-	if len(plans) != 1 || plans[0].(map[string]any)["first_payment_amount_minor"] != float64(209) {
+	if len(plans) != 1 || plans[0].(map[string]any)["first_payment_amount_minor"] != float64(209) || plans[0].(map[string]any)["product_code"] != "goxvpn-week-2.99" {
 		t.Fatalf("catalog plan or introductory price is incorrect: %s", body)
+	}
+}
+
+func TestCatalogPayloadOmitsOptionalCodeForLegacyPlans(t *testing.T) {
+	payload := makeCatalogPayload("Buy VPN", "https://buy.freevpn.fyi", catalogSyncSnapshot{
+		Product: product{Slug: "existing-product", Active: true, Plans: []plan{{Scheme: "month_1", Period: "month", Interval: 1, Amount: 899, Active: true}}},
+	})
+	if got := payload.Product.Plans[0].ProductCode; got != "" {
+		t.Fatalf("legacy plan product code = %q, want empty code", got)
 	}
 }
 

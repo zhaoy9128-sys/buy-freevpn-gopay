@@ -90,14 +90,15 @@ type product struct {
 }
 
 type plan struct {
-	Active         bool
-	Scheme, Period string
-	Interval       int
-	FirstDiscount  int
-	Amount         int64
+	Active                      bool
+	Scheme, Period, ProductCode string
+	Interval                    int
+	FirstDiscount               int
+	Amount                      int64
 }
 
 type order struct {
+	ProductCode                                                                         string
 	CreatedAt                                                                           time.Time
 	FirstDiscount                                                                       int
 	RecurringAmount                                                                     int64
@@ -113,10 +114,10 @@ type order struct {
 	PaidAt                                                                              sql.NullTime
 }
 
-const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements,coalesce(api_client_id,''),buyer_region,buyer_ip,detected_region,region_source,api_requested_method,provider_url"
+const orderFields = "id,checkout_key,coalesce(product_id,0),product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,coalesce(stripe_session,''),coalesce(nullif(stripe_payment,''),gateway_reference,''),coalesce(stripe_invoice,''),payment_method,coalesce(subscription_id,0),renewal,paid_at,legacy,test_mode,recurring_amount,first_discount_percent,created_at,allow_test_entitlements,coalesce(api_client_id,''),buyer_region,buyer_ip,detected_region,region_source,api_requested_method,provider_url,catalog_product_code"
 
 func scanOrder(row interface{ Scan(...any) error }) (o order, err error) {
-	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements, &o.APIClient, &o.Region, &o.ClientIP, &o.DetectedRegion, &o.RegionSource, &o.APIRequestedMethod, &o.ProviderURL)
+	err = row.Scan(&o.ID, &o.Key, &o.ProductID, &o.Slug, &o.Name, &o.Image, &o.Amount, &o.Currency, &o.Source, &o.Email, &o.UserID, &o.Device, &o.Origin, &o.ExternalID, &o.Scheme, &o.Period, &o.Interval, &o.Status, &o.Session, &o.Payment, &o.Invoice, &o.Method, &o.SubscriptionID, &o.Renewal, &o.PaidAt, &o.Legacy, &o.TestMode, &o.RecurringAmount, &o.FirstDiscount, &o.CreatedAt, &o.AllowTestEntitlements, &o.APIClient, &o.Region, &o.ClientIP, &o.DetectedRegion, &o.RegionSource, &o.APIRequestedMethod, &o.ProviderURL, &o.ProductCode)
 	return
 }
 
@@ -363,14 +364,14 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 
 func (a *app) getProduct(ctx context.Context, slug string) (product, error) {
 	var p product
-	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0),coalesce(s.first_discount_percent,0) FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE (p.slug=$1 OR p.id=(SELECT product_id FROM product_slug_aliases WHERE slug=$1)) AND p.active ORDER BY s.scheme", slug)
+	rows, err := a.db.QueryContext(ctx, "SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(s.scheme,''),coalesce(s.period,''),coalesce(s.interval_count,0),coalesce(s.amount,0),coalesce(s.first_discount_percent,0),coalesce(s.product_code,'') FROM products p LEFT JOIN plans s ON s.product_id=p.id AND s.active WHERE (p.slug=$1 OR p.id=(SELECT product_id FROM product_slug_aliases WHERE slug=$1)) AND p.active ORDER BY s.scheme", slug)
 	if err != nil {
 		return p, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var pl plan
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.FirstDiscount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.FirstDiscount, &pl.ProductCode); err != nil {
 			return p, err
 		}
 		if pl.Scheme != "" {

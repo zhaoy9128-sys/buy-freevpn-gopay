@@ -150,6 +150,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		for _, pl := range p.Plans {
 			if pl.Scheme == v.Get("scheme_id") || (v.Get("scheme_id") == "" && len(p.Plans) == 1) {
 				o.Scheme, o.Period, o.Interval, o.RecurringAmount, o.FirstDiscount = pl.Scheme, pl.Period, pl.Interval, pl.Amount, pl.FirstDiscount
+				o.ProductCode = pl.ProductCode
 				o.Amount = firstPaymentAmount(pl.Amount, pl.FirstDiscount)
 			}
 		}
@@ -563,7 +564,7 @@ func (a *app) finishInvoice(ctx context.Context, inv stripeInvoice) error {
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE orders SET stripe_payment=$2,stripe_invoice=$3,status='completed',payment_method='stripe',paid_at=now(),subscription_id=$4 WHERE id=$1", id, inv.PaymentIntent, inv.ID, o.SubscriptionID)
 	} else {
-		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode,allow_test_entitlements,api_client_id,buyer_region,detected_region) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,CASE WHEN api_client_id IS NULL THEN external_checkout_id ELSE '~'||external_checkout_id||'|'||$3 END,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode,(test_mode AND allow_test_entitlements),api_client_id,buyer_region,detected_region FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, inv.AmountPaid, o.Currency, o.Period, o.Interval).Scan(&o.ID)
+		err = tx.QueryRowContext(ctx, "INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,status,stripe_payment,stripe_invoice,payment_method,subscription_id,renewal,paid_at,test_mode,allow_test_entitlements,api_client_id,buyer_region,detected_region,catalog_product_code) SELECT $1,coalesce(product_id,(SELECT p.id FROM products p WHERE p.slug=product_slug)),product_slug,product_name,image,$6,$7,source,email,user_id,device_id,origin,CASE WHEN api_client_id IS NULL THEN external_checkout_id ELSE '~'||external_checkout_id||'|'||$3 END,scheme,$8,$9,'completed',$2,$3,'stripe',$4,true,now(),test_mode,(test_mode AND allow_test_entitlements),api_client_id,buyer_region,detected_region,catalog_product_code FROM orders WHERE id=$5 ON CONFLICT(stripe_invoice) DO NOTHING RETURNING id", token(), inv.PaymentIntent, inv.ID, o.SubscriptionID, id, inv.AmountPaid, o.Currency, o.Period, o.Interval).Scan(&o.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit()
 		}
