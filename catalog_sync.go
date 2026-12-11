@@ -46,7 +46,6 @@ type catalogPlanLinks struct {
 
 type catalogPlan struct {
 	SchemeID                string           `json:"scheme_id"`
-	ProductCode             string           `json:"product_code,omitempty"`
 	Period                  string           `json:"period"`
 	Interval                int              `json:"interval"`
 	AmountMinor             int64            `json:"amount_minor"`
@@ -139,9 +138,13 @@ func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) 
 	links.OneTimeWeb, links.OneTimeApp = catalogPaymentLinks(siteURL, p, "", p.OneTime)
 	plans := make([]catalogPlan, 0, len(p.Plans))
 	for _, plan := range p.Plans {
-		web, app := catalogPaymentLinks(siteURL, p, plan.Scheme, plan.Active)
+		scheme := plan.Scheme
+		if plan.ProductCode != "" {
+			scheme = plan.ProductCode
+		}
+		web, app := catalogPaymentLinks(siteURL, p, scheme, plan.Active)
 		plans = append(plans, catalogPlan{
-			SchemeID: plan.Scheme, ProductCode: plan.ProductCode, Period: plan.Period, Interval: plan.Interval,
+			SchemeID: scheme, Period: plan.Period, Interval: plan.Interval,
 			AmountMinor: plan.Amount, FirstPaymentAmountMinor: firstPaymentAmount(plan.Amount, plan.FirstDiscount),
 			FirstDiscountPercent: plan.FirstDiscount, Active: plan.Active,
 			PaymentLinks: catalogPlanLinks{Web: web, App: app},

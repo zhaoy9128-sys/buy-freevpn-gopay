@@ -466,7 +466,7 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 	scheme := q.Get("scheme_id")
 	if subscribe == "1" && scheme != "" {
 		for _, pl := range p.Plans {
-			if pl.Scheme == scheme || strconv.Itoa(pl.Interval)+"_"+pl.Period == scheme {
+			if pl.Scheme == scheme || pl.ProductCode == scheme || strconv.Itoa(pl.Interval)+"_"+pl.Period == scheme {
 				scheme = pl.Scheme
 				break
 			}
