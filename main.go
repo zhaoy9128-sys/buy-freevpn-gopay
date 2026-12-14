@@ -179,6 +179,7 @@ func main() {
 	}
 	mux.HandleFunc("GET "+a.prefix+"/assets/dukpay-checkout-v1.css", asset("text/css; charset=UTF-8", dukPayCheckoutCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v10.js", asset("application/javascript; charset=UTF-8", js))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v11.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v9.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v8.js", asset("application/javascript; charset=UTF-8", js))
@@ -194,6 +195,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/payment-settings-v1.css", asset("text/css; charset=UTF-8", paymentSettingsCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v13.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v14.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v12.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v11.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
@@ -352,12 +354,17 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 	data["Sandbox"] = a.isSandbox()
 	data["NSPKReady"] = a.nspkReady()
 	if name == "checkout" {
-		dukPayReady := a.dukpayReady(a.isSandbox())
+		dukPayReady, _ := data["DukPayConfigured"].(bool)
 		product, hasProduct := data["Product"].(product)
+		rubAmount, _ := data["RUBAmount"].(int64)
 		eligibleCurrency := hasProduct && (product.Currency == "usd" || product.Currency == "rub")
 		channelAvailable := make(map[string]bool, len(dukPayChannels))
 		for _, channel := range dukPayChannels {
-			channelAvailable[channel.Slug] = dukPayReady && eligibleCurrency && channel.allows(order{Currency: product.Currency, Amount: product.Amount})
+			price := order{Currency: product.Currency, Amount: product.Amount}
+			if channel.Code == "YOOMONEY" {
+				price = order{Currency: "rub", Amount: rubAmount}
+			}
+			channelAvailable[channel.Slug] = dukPayReady && data["Subscribe"] != true && eligibleCurrency && channel.allows(price)
 		}
 		data["DukPayReady"] = channelAvailable["yoomoney"]
 		data["DukPayYooMoneyReady"] = channelAvailable["yoomoney"]
@@ -368,7 +375,12 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 		switch {
 		case method == "dukpay/yoomoney":
 			data["Ready"] = data["DukPayYooMoneyReady"]
-			data["UnavailableMessage"] = "YooMoney currently supports RUB payments only. Please choose Stripe for this USD product."
+			if data["Ready"] != true {
+				data["UnavailableMessage"] = "YooMoney is temporarily unavailable."
+				if data["StripeReady"] == true {
+					data["PaymentMethod"], data["DukPayChannel"], data["Ready"] = "stripe", "", true
+				}
+			}
 		case method == "dukpay/bank-card":
 			data["Ready"] = data["DukPayBankCardReady"]
 		case method == "dukpay/sberpay":
@@ -378,7 +390,10 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 		case data["Subscribe"] == true:
 			data["Ready"] = data["StripeReady"]
 		default:
-			data["Ready"] = data["StripeReady"] == true || data["DukPayReady"] == true || data["NSPKReady"] == true
+			data["Ready"] = data["StripeReady"] == true
+			if data["Ready"] != true && data["DukPayYooMoneyReady"] == true {
+				data["PaymentMethod"], data["DukPayChannel"], data["Ready"] = "dukpay/yoomoney", "YOOMONEY", true
+			}
 		}
 	}
 	data["NSPKConfigured"] = nspkKey() != ""
@@ -498,11 +513,7 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "DukPay direct links support one-time payments only", 400)
 		return
 	}
-	if isDukPay && ((p.Currency != "usd" && p.Currency != "rub") || !directChannel.allows(order{Currency: p.Currency, Amount: p.Amount})) {
-		if directChannel.Code == "YOOMONEY" && p.Currency != "rub" {
-			http.Error(w, "YooMoney currently supports RUB payments only. Choose Stripe for this product.", 400)
-			return
-		}
+	if isDukPay && ((p.Currency != "usd" && p.Currency != "rub") || (directChannel.Code != "YOOMONEY" && !directChannel.allows(order{Currency: p.Currency, Amount: p.Amount}))) {
 		http.Error(w, "The product currency or amount is not supported by this DukPay channel", 400)
 		return
 	}
@@ -519,7 +530,25 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token(), "PaymentMethod": method, "DukPayChannel": directChannel.Code})
+	key := token()
+	data := map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": key, "PaymentMethod": method, "DukPayChannel": directChannel.Code}
+	dukPayConfigured := subscribe != "1" && (p.Currency == "usd" || p.Currency == "rub") && a.dukpayReady(a.isSandbox())
+	data["DukPayConfigured"] = dukPayConfigured
+	if dukPayConfigured && (method == "stripe" || directChannel.Code == "YOOMONEY") {
+		switch p.Currency {
+		case "rub":
+			data["RUBAmount"] = p.Amount
+		case "usd":
+			if amount, err := usdToRUB(r.Context(), a.hc, p.Amount); err == nil {
+				if quote, err := newCheckoutRUBQuote(key, p, a.isSandbox(), amount, time.Now()); err == nil {
+					data["RUBAmount"], data["RUBQuote"] = amount, quote
+				}
+			} else {
+				log.Printf("YooMoney checkout exchange rate: %v", err)
+			}
+		}
+	}
+	a.page(w, "checkout", data)
 }
 
 func cleanEmail(raw string) string {

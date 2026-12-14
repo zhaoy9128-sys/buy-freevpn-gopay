@@ -7,7 +7,7 @@
   <title>支付管理 · Buy VPN</title>
   <link rel="stylesheet" href="{{.Prefix}}/assets/console-v11.css">
   {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v1.css">{{end}}
-  <script defer src="{{.Prefix}}/assets/console-v13.js"></script>
+  <script defer src="{{.Prefix}}/assets/console-v14.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -398,7 +398,7 @@
   <p data-links-product class="settings-help"></p>
   <div class="payment-link-options">
     <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 单次付款 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
-    <a class="payment-link-option" data-link-yoomoney target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney · 单次付款 ↗</strong><span>俄罗斯钱包 · DukPay 收款</span></a>
+    <a class="payment-link-option" data-link-yoomoney target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney · 单次付款 ↗</strong><span>以卢布收款</span></a>
     <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
   </div>
   <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>

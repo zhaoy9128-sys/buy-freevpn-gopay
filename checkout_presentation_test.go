@@ -64,7 +64,7 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 	p := product{Name: "NexrayVPN-SVIP-Year", Slug: "nexrayvpn-svip-year", Image: image, Currency: "usd", Amount: 4999, Plans: []plan{{Scheme: "annual", Period: "year", Interval: 1, Amount: 4999}}}
 	for _, source := range []string{"web", "app"} {
 		for _, subscribe := range []bool{false, true} {
-			data := map[string]any{"Product": p, "Source": source, "Subscribe": subscribe, "Scheme": "", "Ready": true, "StripeReady": true, "DukPayReady": true, "DukPayYooMoneyReady": true, "DukPayBankCardReady": true, "DukPaySberPayReady": true, "NSPKReady": true, "PaymentMethod": "stripe", "DukPayChannel": "", "Email": "buyer@example.com", "UserID": "buyer-reference", "Device": "device-test", "Key": strings.Repeat("a", 48), "Origin": "https://xxvpn.co", "CheckoutID": "checkout-reference"}
+			data := map[string]any{"Product": p, "Source": source, "Subscribe": subscribe, "Scheme": "", "Ready": true, "StripeReady": true, "DukPayReady": true, "DukPayYooMoneyReady": true, "RUBAmount": int64(399920), "RUBQuote": "quote-test", "NSPKReady": true, "PaymentMethod": "stripe", "DukPayChannel": "", "Email": "buyer@example.com", "UserID": "buyer-reference", "Device": "device-test", "Key": strings.Repeat("a", 48), "Origin": "https://xxvpn.co", "CheckoutID": "checkout-reference"}
 			var out bytes.Buffer
 			if err := newTemplates().ExecuteTemplate(&out, "checkout", data); err != nil {
 				t.Fatal(err)
@@ -82,6 +82,9 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 				t.Fatal("incorrect subscription control")
 			}
 			if !subscribe {
+				if !strings.Contains(html, `data-yoomoney-price="RUB 3999.20"`) || !strings.Contains(html, `name="rub_quote" value="quote-test"`) {
+					t.Fatal("YooMoney quote missing")
+				}
 				for _, hiddenMethod := range []string{`value="nspk"`, `value="dukpay/bank-card"`, `value="dukpay/sberpay"`} {
 					if strings.Contains(html, hiddenMethod) {
 						t.Fatalf("payment method %s was exposed on the new checkout", hiddenMethod)

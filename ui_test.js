@@ -3,6 +3,39 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
+test('switching between YooMoney and Stripe updates both checkout totals and logos', () => {
+  let changeMethod;
+  const prices = [{textContent: ''}, {textContent: ''}];
+  const stripe = {matches: selector => selector === '[data-payment-icon-stripe]'};
+  const yoomoney = {matches: selector => selector === '[data-payment-icon-yoomoney]'};
+  const method = {
+    value: 'stripe',
+    dataset: {basePrice: 'USD 6.99', yoomoneyPrice: 'RUB 567.83'},
+    addEventListener: (_, listener) => { changeMethod = listener; },
+  };
+  const checkout = {
+    querySelector: selector => selector === '[data-payment-method]' ? method : null,
+    querySelectorAll: () => [stripe, yoomoney],
+    addEventListener() {},
+  };
+  const document = {
+    querySelector: selector => selector === '[data-checkout]' ? checkout : null,
+    querySelectorAll: selector => selector === '[data-price]' ? prices : [],
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/ui.js', 'utf8'), {document});
+  assert.deepEqual(prices.map(node => node.textContent), ['USD 6.99', 'USD 6.99']);
+  method.value = 'dukpay/yoomoney';
+  changeMethod();
+  assert.deepEqual(prices.map(node => node.textContent), ['RUB 567.83', 'RUB 567.83']);
+  assert.equal(stripe.hidden, true);
+  assert.equal(yoomoney.hidden, false);
+  method.value = 'stripe';
+  changeMethod();
+  assert.deepEqual(prices.map(node => node.textContent), ['USD 6.99', 'USD 6.99']);
+  assert.equal(stripe.hidden, false);
+  assert.equal(yoomoney.hidden, true);
+});
+
 test('billing summary preserves option labels and restores payment button on failure', async () => {
   const handlers = {};
   const option = { dataset: { amount: '1699', cycle: 'Every 3 months', discount: '30' }, textContent: 'USD 16.99 · Every 3 months' };

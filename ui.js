@@ -7,12 +7,16 @@ if (checkout) {
       stripe: '[data-payment-icon-stripe]',
       'dukpay/yoomoney': '[data-payment-icon-yoomoney]',
     };
-    const updatePaymentIcon = () => {
+    const updatePaymentMethod = () => {
       const selected = iconForMethod[paymentMethod.value];
       icons.forEach(icon => { icon.hidden = !selected || !icon.matches(selected); });
+      const price = paymentMethod.value === 'dukpay/yoomoney'
+        ? paymentMethod.dataset.yoomoneyPrice
+        : paymentMethod.dataset.basePrice;
+      document.querySelectorAll('[data-price]').forEach(node => { node.textContent = price; });
     };
-    paymentMethod.addEventListener('change', updatePaymentIcon);
-    updatePaymentIcon();
+    paymentMethod.addEventListener('change', updatePaymentMethod);
+    updatePaymentMethod();
   }
   const plan = checkout.querySelector('[name="scheme_id"]');
   if (plan) {

@@ -97,10 +97,6 @@ func paymentReturnOrigin(ctx context.Context, raw string, configured func(contex
 }
 
 func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
-	if !a.ready() {
-		http.Error(w, "Payments are being configured", 503)
-		return
-	}
 	if r.Header.Get("Origin") != a.base {
 		http.Error(w, "Invalid request origin", 403)
 		return
@@ -180,6 +176,22 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "DukPay direct checkout links support one-time payments only", 400)
 		return
 	}
+	if !isDukPay && !a.ready() {
+		http.Error(w, "Payments are being configured", 503)
+		return
+	}
+	if directChannel.Code == "YOOMONEY" && o.Currency == "usd" {
+		amount, err := checkoutRUBAmount(v.Get("rub_quote"), key, p, a.isSandbox(), time.Now())
+		if err != nil {
+			http.Error(w, "Refresh checkout to get the current YooMoney price.", http.StatusConflict)
+			return
+		}
+		o.Currency, o.Amount = "rub", amount
+	}
+	if isDukPay && ((o.Currency != "rub" && o.Currency != "usd") || !directChannel.allows(o)) {
+		http.Error(w, "This amount or currency is unavailable for the selected payment method.", 400)
+		return
+	}
 	if method == "nspk" && (!a.nspkReady() || o.Period != "" || (o.Currency != "usd" && o.Currency != "rub")) {
 		http.Error(w, "QR NSPK is available for one-time USD/RUB payments in live mode only.", 400)
 		return
@@ -205,6 +217,10 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	if saved.Status == "completed" {
 		respond(w, 200, map[string]string{"url": a.receiptURL(key)})
+		return
+	}
+	if saved.Currency != o.Currency || saved.Amount != o.Amount {
+		http.Error(w, "Reload checkout to change the payment method or price.", http.StatusConflict)
 		return
 	}
 	// Atomically choose a gateway so retries cannot charge the same order twice
@@ -239,10 +255,6 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		clientIP := paymentClientIP(r)
 		if clientIP == "" {
 			http.Error(w, "Could not determine the buyer's public IP for YooMoney", 400)
-			return
-		}
-		if !directChannel.allows(saved) {
-			http.Error(w, "The amount is outside YooMoney's limits", 400)
 			return
 		}
 		link, e := a.openDukPay(ctx, saved, directChannel.Code, dukPayProperties(directChannel.Code, clientIP, saved.Name, "", ""), cfg)
