@@ -188,7 +188,12 @@ func (a *app) sendPaid(ctx context.Context, o order, dest string) (string, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("notification HTTP %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		message := strings.TrimSpace(string(body))
+		if message == "" {
+			return "", fmt.Errorf("notification HTTP %d", resp.StatusCode)
+		}
+		return "", fmt.Errorf("notification HTTP %d: %s", resp.StatusCode, message)
 	}
 	var ack struct {
 		Success bool
