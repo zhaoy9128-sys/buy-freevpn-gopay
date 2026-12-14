@@ -199,6 +199,12 @@ if (paymentLinks) {
   let selected;
   let current;
   function selectLink(link) {
+    if (!link || link.hidden) {
+      selected = null;
+      output.value = '';
+      choices.forEach(([a]) => a.classList.remove('selected'));
+      return;
+    }
     selected = link;
     output.value = link.href;
     choices.forEach(([a]) => a.classList.toggle('selected', a === link));
@@ -212,10 +218,16 @@ if (paymentLinks) {
       url.searchParams.set('payment_method', method);
       link.href = url.href;
       link.hidden = (subscribe === '0' && current.dataset.oneTime !== 'true') ||
+        (subscribe === '1' && current.dataset.hasSubscription !== 'true') ||
         (method === 'dukpay/yoomoney' && !['usd', 'rub'].includes(current.dataset.productCurrency));
     });
-    if (!selected || selected.hidden) selected = choices.find(([link]) => !link.hidden)[0];
-    selectLink(selected);
+    if (!selected || selected.hidden) {
+      const firstAvailable = choices.find(([link]) => !link.hidden);
+      selectLink(firstAvailable ? firstAvailable[0] : null);
+    } else {
+      selectLink(selected);
+    }
+    if (!selected) status.textContent = '此商品暂时没有可用付款链接。';
   }
   document.querySelectorAll('[data-product-links]').forEach(button => {
     button.addEventListener('click', () => {

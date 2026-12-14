@@ -138,7 +138,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		"products": {
 			"FROM products p LEFT JOIN product_syncs cs ON cs.product_id=p.id WHERE ($1='' OR position(lower($1) in lower(p.name))>0 OR position(lower($1) in lower(p.slug))>0)",
-			"SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,coalesce(cs.status,'never'),coalesce(cs.attempts,0),coalesce(cs.last_result,''),coalesce(cs.version,0),cs.last_synced_at",
+			"SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,EXISTS(SELECT 1 FROM plans ps WHERE ps.product_id=p.id AND ps.active),coalesce(cs.status,'never'),coalesce(cs.attempts,0),coalesce(cs.last_result,''),coalesce(cs.version,0),cs.last_synced_at",
 		},
 		"subscriptions": {
 			"FROM subscriptions s LEFT JOIN subscription_syncs ss ON ss.subscription_id=s.id WHERE ($1='' OR s.id::text=$1 OR s.initial_order_id::text=$1 OR s.status=$1 OR 'subscription:'||s.id::text=$1)",
@@ -209,7 +209,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		switch view {
 		case "products":
 			var p product
-			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &p.SyncStatus, &p.SyncAttempts, &p.SyncResult, &p.SyncVersion, &p.SyncAt)
+			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Image, &p.Currency, &p.Amount, &p.OneTime, &p.Active, &p.HasSubscription, &p.SyncStatus, &p.SyncAttempts, &p.SyncResult, &p.SyncVersion, &p.SyncAt)
 			products = append(products, p)
 		case "orders", "refunds":
 			var o order
@@ -273,6 +273,9 @@ func (a *app) loadProductEditor(ctx context.Context, raw string, data map[string
 			return err
 		}
 		p.Plans = append(p.Plans, pl)
+		if pl.Active {
+			p.HasSubscription = true
+		}
 	}
 	if err = rows.Err(); err != nil {
 		return err

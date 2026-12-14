@@ -78,15 +78,15 @@ type app struct {
 }
 
 type product struct {
-	ID                          int64
-	Slug, Name, Image, Currency string
-	Amount                      int64
-	OneTime, Active             bool
-	Plans                       []plan
-	SyncStatus, SyncResult      string
-	SyncAttempts                int
-	SyncVersion                 int64
-	SyncAt                      sql.NullTime
+	ID                               int64
+	Slug, Name, Image, Currency      string
+	Amount                           int64
+	OneTime, Active, HasSubscription bool
+	Plans                            []plan
+	SyncStatus, SyncResult           string
+	SyncAttempts                     int
+	SyncVersion                      int64
+	SyncAt                           sql.NullTime
 }
 
 type plan struct {
