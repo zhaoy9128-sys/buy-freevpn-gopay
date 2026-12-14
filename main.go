@@ -168,6 +168,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/healthz", a.withStripe("active", (*app).health))
 	mux.HandleFunc("GET "+a.prefix+"/media/products/{key}", a.productImage)
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.js", asset("application/javascript; charset=UTF-8", controlsJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v2.js", asset("application/javascript; charset=UTF-8", controlsJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/controls-v1.css", asset("text/css; charset=UTF-8", controlsCSS))
 	for _, slug := range []string{"sberpay", "yoomoney"} {
 		path := "dukpay-logos/" + slug + ".png"
@@ -182,6 +183,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v11.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v9.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.css", asset("text/css; charset=UTF-8", css))
+	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v8.css", asset("text/css; charset=UTF-8", css))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v8.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v7.js", asset("application/javascript; charset=UTF-8", js))
 	mux.HandleFunc("GET "+a.prefix+"/assets/ui-v5.css", asset("text/css; charset=UTF-8", css))

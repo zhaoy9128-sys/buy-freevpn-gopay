@@ -6,14 +6,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS plans_product_code_unique
 
 INSERT INTO products(slug,name,image,currency,amount,one_time,active)
 VALUES
-    ('shadowgo-pro','ShadowGo Pro','','usd',499,false,true),
-    ('shadowgo-max','ShadowGo Max','','usd',999,false,true),
-    ('shadowgo-max-pro','ShadowGo Max Pro','','usd',1299,false,true)
+    ('shadowgo-pro','ShadowGo Pro','','usd',499,true,true),
+    ('shadowgo-max','ShadowGo Max','','usd',999,true,true),
+    ('shadowgo-max-pro','ShadowGo Max Pro','','usd',1299,true,true)
 ON CONFLICT(slug) DO UPDATE SET
     name=EXCLUDED.name,
     currency=EXCLUDED.currency,
     amount=EXCLUDED.amount,
-    one_time=false,
+    one_time=EXCLUDED.one_time,
     active=true;
 
 INSERT INTO plans(product_id,scheme,period,interval_count,amount,active,first_discount_percent,product_code)

@@ -42,6 +42,8 @@
     trigger.append(text, chevron);
     const popup = document.createElement('div');
     popup.className = 'custom-select-popup';
+    const paymentIcons = select.parentElement.querySelector('[data-payment-icon]');
+    if (paymentIcons) popup.classList.add('checkout-method-popup');
     popup.id = 'custom-select-' + (++serial);
     popup.setAttribute('role', 'listbox');
     trigger.setAttribute('aria-controls', popup.id);
@@ -98,7 +100,19 @@
         const node = document.createElement('div');
         node.className = 'custom-select-option';
         node.id = popup.id + '-option-' + index;
-        node.textContent = option.textContent;
+        const label = document.createElement('span');
+        label.textContent = option.textContent;
+        const icon = option.dataset.paymentIcon && paymentIcons?.querySelector('[data-payment-icon-' + option.dataset.paymentIcon + ']');
+        if (icon) {
+          const mark = document.createElement('span');
+          mark.className = 'checkout-payment-icon';
+          mark.setAttribute('aria-hidden', 'true');
+          const artwork = icon.cloneNode(true);
+          artwork.hidden = false;
+          mark.append(artwork);
+          node.append(mark);
+        }
+        node.append(label);
         node.setAttribute('role', 'option');
         node.setAttribute('aria-selected', String(select.selectedIndex === index));
         node.setAttribute('aria-disabled', String(option.disabled));
@@ -108,15 +122,16 @@
         return node;
       });
       const rect = trigger.getBoundingClientRect();
+      const gap = paymentIcons ? 12 : 7;
       const available = Math.max(90, Math.min(280, window.innerHeight - 24));
       popup.style.width = Math.min(rect.width, window.innerWidth - 24) + 'px';
       popup.style.maxHeight = available + 'px';
       popup.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - rect.width - 12)) + 'px';
-      popup.style.top = Math.min(rect.bottom + 7, window.innerHeight - 100) + 'px';
+      popup.style.top = Math.min(rect.bottom + gap, window.innerHeight - 100) + 'px';
       popup.hidden = false;
       if (topLayer) popup.showPopover();
       const height = popup.getBoundingClientRect().height;
-      if (rect.bottom + height + 16 > window.innerHeight && rect.top > height + 16) popup.style.top = rect.top - height - 7 + 'px';
+      if (rect.bottom + gap + height + 12 > window.innerHeight && rect.top >= height + gap + 12) popup.style.top = rect.top - height - gap + 'px';
       else popup.style.maxHeight = Math.max(90, window.innerHeight - parseFloat(popup.style.top) - 12) + 'px';
       open = true;
       trigger.setAttribute('aria-expanded', 'true');
