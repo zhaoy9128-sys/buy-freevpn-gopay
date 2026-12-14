@@ -7,7 +7,7 @@
   <title>支付管理 · Buy VPN</title>
   <link rel="stylesheet" href="{{.Prefix}}/assets/console-v11.css">
   {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v1.css">{{end}}
-  <script defer src="{{.Prefix}}/assets/console-v12.js"></script>
+  <script defer src="{{.Prefix}}/assets/console-v13.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -295,7 +295,7 @@
             <button class="button primary" type="submit">保存商品</button>
           </form>
           {{if $p.ID}}
-            {{if $p.Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-name="{{$p.Name}}" data-product-slug="{{$p.Slug}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{$p.OneTime}}">商品付款链接 ↗</button></p>{{end}}
+            {{if $p.Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-name="{{$p.Name}}" data-product-slug="{{$p.Slug}}" data-product-currency="{{$p.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{$p.OneTime}}">商品付款链接 ↗</button></p>{{end}}
             <h3>订阅套餐</h3>
             {{range $p.Plans}}
             <form class="field-grid plan-form" action="{{$.Prefix}}/admin/plan" method="post">
@@ -326,7 +326,7 @@
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
-          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}">商品链接 ↗</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
+          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-product-currency="{{.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}">商品链接 ↗</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
         </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}

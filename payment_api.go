@@ -203,6 +203,10 @@ func (a *app) createPaymentAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !direct.allows(order{Currency: body.Currency, Amount: amount}) {
+			if direct.Code == "YOOMONEY" && body.Currency != "rub" {
+				apiError(w, 400, "unsupported_currency", "YooMoney payments require RUB; use the Stripe endpoint for USD")
+				return
+			}
 			apiError(w, 400, "amount_outside_channel_limits", "The amount is outside the selected payment method limits")
 			return
 		}

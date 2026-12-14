@@ -46,6 +46,19 @@ func TestCheckoutDukPayChannelParsing(t *testing.T) {
 	}
 }
 
+func TestYooMoneyRequiresRubles(t *testing.T) {
+	yooMoney, ok := checkoutDukPayChannel("dukpay/yoomoney")
+	if !ok {
+		t.Fatal("YooMoney channel missing")
+	}
+	if !yooMoney.allows(order{Currency: "rub", Amount: 10000}) {
+		t.Fatal("YooMoney rejected the supported 100 RUB amount")
+	}
+	if yooMoney.allows(order{Currency: "usd", Amount: 699}) {
+		t.Fatal("YooMoney accepted a USD order")
+	}
+}
+
 func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 	image := "https://buy.freevpn.fyi/wp-content/uploads/2026/11/imageye___-_imgi_1_app-icon.png"
 	p := product{Name: "NexrayVPN-SVIP-Year", Slug: "nexrayvpn-svip-year", Image: image, Currency: "usd", Amount: 4999, Plans: []plan{{Scheme: "annual", Period: "year", Interval: 1, Amount: 4999}}}
@@ -114,9 +127,15 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 
 	for _, status := range []string{"pending", "failed", "completed"} {
 		var out bytes.Buffer
-		data := map[string]any{"Order": order{Name: p.Name, Slug: p.Slug, Image: image, Currency: "usd", Amount: 4999, ID: 10000000, Status: status, Email: "buyer@example.com"}, "Origin": "https://xxvpn.co"}
+		data := map[string]any{"Order": order{Name: p.Name, Slug: p.Slug, Image: image, Currency: "usd", Amount: 4999, ID: 10000000, Status: status, Email: "buyer@example.com", Method: "dukpay"}, "Origin": "https://xxvpn.co"}
 		if err := newTemplates().ExecuteTemplate(&out, "receipt", data); err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "Secure payment powered by <strong>YooMoney</strong>") != true {
+			t.Fatal("receipt exposed internal payment processor or omitted customer payment method")
+		}
+		if strings.Contains(out.String(), "DukPay") {
+			t.Fatal("receipt exposed internal processor name")
 		}
 		if strings.Contains(out.String(), "You're all set.") != (status == "completed") {
 			t.Fatal("unpaid order displayed success")

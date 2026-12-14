@@ -233,22 +233,22 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	if isDukPay {
 		cfg, e := a.loadDukPayConfig(ctx, saved.TestMode, true)
 		if e != nil {
-			http.Error(w, "DukPay is not configured for this environment", 503)
+			http.Error(w, "YooMoney is not available for this environment", 503)
 			return
 		}
 		clientIP := paymentClientIP(r)
 		if clientIP == "" {
-			http.Error(w, "Could not determine the buyer's public IP for DukPay", 400)
+			http.Error(w, "Could not determine the buyer's public IP for YooMoney", 400)
 			return
 		}
 		if !directChannel.allows(saved) {
-			http.Error(w, "The amount is outside this DukPay channel's limits", 400)
+			http.Error(w, "The amount is outside YooMoney's limits", 400)
 			return
 		}
 		link, e := a.openDukPay(ctx, saved, directChannel.Code, dukPayProperties(directChannel.Code, clientIP, saved.Name, "", ""), cfg)
 		if e != nil {
 			log.Printf("order %d DukPay %s: %v", saved.ID, directChannel.Code, e)
-			http.Error(w, "Unable to open DukPay payment. Please retry this checkout or contact support.", 502)
+			http.Error(w, "Unable to open YooMoney payment. Reload checkout and try again.", 502)
 			return
 		}
 		respond(w, 200, map[string]string{"url": link})

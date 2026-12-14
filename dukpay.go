@@ -583,6 +583,9 @@ func checkoutDukPayChannel(method string) (dukPayChannel, bool) {
 }
 
 func (c dukPayChannel) allows(o order) bool {
+	if c.Code == "YOOMONEY" && o.Currency != "rub" {
+		return false
+	}
 	return o.Currency != "rub" || (o.Amount >= c.MinRUB*100 && o.Amount <= c.MaxRUB*100)
 }
 

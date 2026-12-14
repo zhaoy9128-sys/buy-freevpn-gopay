@@ -193,6 +193,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v8.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/payment-settings-v1.css", asset("text/css; charset=UTF-8", paymentSettingsCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v13.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v12.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v11.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
@@ -367,6 +368,7 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 		switch {
 		case method == "dukpay/yoomoney":
 			data["Ready"] = data["DukPayYooMoneyReady"]
+			data["UnavailableMessage"] = "YooMoney currently supports RUB payments only. Please choose Stripe for this USD product."
 		case method == "dukpay/bank-card":
 			data["Ready"] = data["DukPayBankCardReady"]
 		case method == "dukpay/sberpay":
@@ -497,6 +499,10 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isDukPay && ((p.Currency != "usd" && p.Currency != "rub") || !directChannel.allows(order{Currency: p.Currency, Amount: p.Amount})) {
+		if directChannel.Code == "YOOMONEY" && p.Currency != "rub" {
+			http.Error(w, "YooMoney currently supports RUB payments only. Choose Stripe for this product.", 400)
+			return
+		}
 		http.Error(w, "The product currency or amount is not supported by this DukPay channel", 400)
 		return
 	}

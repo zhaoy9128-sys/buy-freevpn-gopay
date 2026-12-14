@@ -91,7 +91,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 		"ShadowGoVPN-VIP-Month", "ShadowGoVPN-VIP-Week", "NexrayVPN-SVIP-Year",
 		"共 18 条", "第 1 / 2 页", "rel=\"next\"", "<svg viewBox=\"0 0 24 24\"",
 		"中台同步", "同步失败", "catalog notification HTTP 503", "重试同步",
-		"商品链接", `data-product-slug="shadowgovpn-vip-month"`, `data-product-slug="nexrayvpn-svip-year"`, "data-payment-link-dialog", `data-link-stripe`,
+		"商品链接", `data-product-slug="shadowgovpn-vip-month"`, `data-product-currency="usd"`, `data-product-slug="nexrayvpn-svip-year"`, "data-payment-link-dialog", `data-link-stripe`,
 	} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product list omitted %q", value)

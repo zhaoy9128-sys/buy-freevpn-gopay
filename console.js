@@ -211,7 +211,7 @@ if (paymentLinks) {
       if (subscribe === '1') url.searchParams.set('subscribe', '1');
       url.searchParams.set('payment_method', method);
       link.href = url.href;
-      link.hidden = subscribe === '0' && current.dataset.oneTime !== 'true';
+      link.hidden = (subscribe === '0' && current.dataset.oneTime !== 'true') || (method === 'dukpay/yoomoney' && current.dataset.productCurrency !== 'rub');
     });
     if (!selected || selected.hidden) selected = choices.find(([link]) => !link.hidden)[0];
     selectLink(selected);
