@@ -43,6 +43,34 @@ func dukPayTestSign(t *testing.T, key *rsa.PrivateKey, id, req, stamp, api strin
 	return base64.StdEncoding.EncodeToString(sig)
 }
 
+func TestDukPaySubscriptionAuthorizationLink(t *testing.T) {
+	const link = "https://yoomoney.ru/checkout?orderId=demo&lang=ru"
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		valid bool
+	}{
+		{"channel attributes", `{"subscriptionId":"sub-1","status":"init","channelAttrs":{"authUrl":"` + link + `"}}`, true},
+		{"legacy", `{"subscriptionId":"sub-1","authUrl":"` + link + `"}`, true},
+		{"prefer channel", `{"subscriptionId":"sub-1","authUrl":"https://example.com/legacy","channelAttrs":{"authUrl":"` + link + `"}}`, true},
+		{"missing id", `{"channelAttrs":{"authUrl":"` + link + `"}}`, false},
+		{"missing link", `{"subscriptionId":"sub-1","channelAttrs":{}}`, false},
+		{"invalid link", `{"subscriptionId":"sub-1","channelAttrs":{"authUrl":"http://example.com"}}`, false},
+		{"malformed", `{"subscriptionId":`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, got, err := parseDukPaySubscriptionLink([]byte(tc.raw))
+			if tc.valid {
+				if err != nil || id != "sub-1" || got != link {
+					t.Fatalf("unexpected subscription response: %q, %q, %v", id, got, err)
+				}
+			} else if err == nil || id != "" || got != "" {
+				t.Fatal("accepted invalid authorization response")
+			}
+		})
+	}
+}
+
 func TestDukPayV2Protocol(t *testing.T) {
 	cfg, platform := testDukPayKeys(t)
 	var a app

@@ -66,7 +66,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				if !strings.Contains(string(plain), `"amount":"100.00"`) || !strings.Contains(string(plain), `"interval":"month"`) {
 					t.Fatal("unexpected DukPay subscription request")
 				}
-				response = `{"subscriptionId":"duk-sandbox-subscription","authUrl":"https://pay.dukpay.test/subscribe"}`
+				response = `{"subscriptionId":"duk-sandbox-subscription","status":"init","channelAttrs":{"authUrl":"https://pay.dukpay.test/subscribe"}}`
 			case "subscriptionCancel":
 				raw = []byte(`{"code":"0"}`)
 			default:

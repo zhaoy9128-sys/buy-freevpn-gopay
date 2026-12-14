@@ -29,6 +29,27 @@ func dukPaySubscriptionInterval(period string, count int) string {
 	return ""
 }
 
+func parseDukPaySubscriptionLink(raw []byte) (string, string, error) {
+	var response struct {
+		ID           string `json:"subscriptionId"`
+		AuthURL      string `json:"authUrl"`
+		ChannelAttrs struct {
+			AuthURL string `json:"authUrl"`
+		} `json:"channelAttrs"`
+	}
+	if json.Unmarshal(raw, &response) != nil || strings.TrimSpace(response.ID) == "" {
+		return "", "", errors.New("invalid DukPay subscription response or missing subscription ID")
+	}
+	link := strings.TrimSpace(response.ChannelAttrs.AuthURL)
+	if link == "" {
+		link = strings.TrimSpace(response.AuthURL)
+	}
+	if !dukPayCheckoutURL(link) {
+		return "", "", errors.New("DukPay did not return a valid subscription authorization link")
+	}
+	return response.ID, link, nil
+}
+
 func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS string, cfg dukPayConfig) (string, error) {
 	if o.TestMode == cfg.Live || o.Currency != "rub" || o.Period == "" || o.APIClient == "" {
 		return "", errors.New("DukPay requires a RUB subscription for this environment")
@@ -100,23 +121,19 @@ func (a *app) createDukPaySubscription(ctx context.Context, o order, deviceOS st
 		a.recordDukPaySubscriptionError(o.ID, err)
 		return "", err
 	}
-	var response struct {
-		ID      string `json:"subscriptionId"`
-		AuthURL string `json:"authUrl"`
-	}
-	if json.Unmarshal(raw, &response) != nil || response.ID == "" || !dukPayCheckoutURL(response.AuthURL) {
-		err := errors.New("DukPay did not return a subscription authorization link")
+	providerID, authURL, err := parseDukPaySubscriptionLink(raw)
+	if err != nil {
 		a.recordDukPaySubscriptionError(o.ID, err)
 		return "", err
 	}
-	result, err = a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,payment_url=$3,last_result='' WHERE order_id=$1 AND (provider_id IS NULL OR provider_id=$2)", o.ID, dukPayScopedID(o.TestMode, response.ID), response.AuthURL)
+	result, err = a.db.ExecContext(ctx, "UPDATE dukpay_subscriptions SET provider_id=$2,payment_url=$3,last_result='' WHERE order_id=$1 AND (provider_id IS NULL OR provider_id=$2)", o.ID, dukPayScopedID(o.TestMode, providerID), authURL)
 	if err != nil {
 		return "", err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return "", errors.New("DukPay subscription response did not match the order")
 	}
-	return response.AuthURL, nil
+	return authURL, nil
 }
 
 func (a *app) recordDukPaySubscriptionError(id int64, cause error) {
