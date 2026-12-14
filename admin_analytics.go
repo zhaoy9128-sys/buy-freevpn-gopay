@@ -21,7 +21,7 @@ func overviewFilter(q url.Values, sandboxRoute bool, now time.Time) overviewFilt
 	if q.Get("mode") == "test" || sandboxRoute {
 		f.Mode = "test"
 	}
-	if raw := strings.ToLower(q.Get("currency")); currencyRE.MatchString(raw) {
+	if raw := strings.ToLower(q.Get("currency")); raw == "rub" || currencyRE.MatchString(raw) {
 		f.Currency = raw
 	}
 	if days, _ := strconv.Atoi(q.Get("days")); days == 7 || days == 90 {
@@ -173,7 +173,7 @@ func (a *app) loadOverview(ctx context.Context, f overviewFilters) (overviewData
 		if err = rows.Scan(&currency); err != nil {
 			return d, err
 		}
-		if currencyRE.MatchString(currency) {
+		if currency == "rub" || currencyRE.MatchString(currency) {
 			d.Currencies = append(d.Currencies, currency)
 		}
 	}

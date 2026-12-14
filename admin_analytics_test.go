@@ -19,6 +19,10 @@ func TestOverviewFiltersUseShanghaiDayBoundariesAndSeparateModes(t *testing.T) {
 	if f.Mode != "test" || f.Days != 90 || f.Currency != "eur" {
 		t.Fatalf("sandbox route mixed finance scopes: %+v", f)
 	}
+	f = overviewFilter(url.Values{"currency": {"RUB"}}, false, now)
+	if f.Currency != "rub" {
+		t.Fatalf("RUB checkout orders were omitted from their currency scope: %+v", f)
+	}
 	f = overviewFilter(url.Values{"mode": {"unknown"}, "days": {"99999"}, "currency": {"invalid"}}, false, now)
 	if f.Mode != "live" || f.Days != 30 || f.Currency != "usd" {
 		t.Fatalf("invalid filters were accepted: %+v", f)

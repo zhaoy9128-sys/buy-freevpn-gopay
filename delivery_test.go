@@ -24,13 +24,25 @@ func TestSandboxMiddlewarePushUsesV3AuthAndTestFlag(t *testing.T) {
 		}
 		var payload struct {
 			Order struct {
-				TestMode bool `json:"test_mode"`
+				TestMode      bool   `json:"test_mode"`
+				Currency      string `json:"currency"`
+				Total         string `json:"total"`
+				PaymentMethod string `json:"payment_method"`
 			} `json:"order"`
+			Items []struct {
+				ProductID  int64  `json:"product_id"`
+				ProductKey string `json:"product_key"`
+			} `json:"items"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode push payload: %v", err)
-		} else if !payload.Order.TestMode {
-			t.Error("sandbox push did not mark the order as a test")
+		} else {
+			if !payload.Order.TestMode || payload.Order.Currency != "RUB" || payload.Order.Total != "578.73" || payload.Order.PaymentMethod != "dukpay" {
+				t.Errorf("V3 push did not preserve the sandbox DukPay payment: %+v", payload.Order)
+			}
+			if len(payload.Items) != 1 || payload.Items[0].ProductID != 42 || payload.Items[0].ProductKey != "nexrayvpn-vip-month" {
+				t.Errorf("V3 push did not preserve catalog mapping: %+v", payload.Items)
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"success":true,"data":{"processed":true}}`))
@@ -40,9 +52,9 @@ func TestSandboxMiddlewarePushUsesV3AuthAndTestFlag(t *testing.T) {
 
 	app := &app{base: "https://buy.freevpn.fyi", hc: server.Client()}
 	order := order{
-		ID: 42, Slug: "sandbox-connectivity-test", Name: "Sandbox connectivity test",
-		Amount: 299, Currency: "usd", Source: "web", Email: "sandbox-test@example.com",
-		Payment: "pi_sandbox_connectivity_test", TestMode: true,
+		ID: 100, ProductID: 42, Slug: "nexrayvpn-vip-month", Name: "NexrayVPN VIP Month",
+		Amount: 57873, Currency: "rub", Source: "web", Email: "sandbox-test@example.com",
+		Payment: "dukpay_sandbox_connectivity_test", Method: "dukpay", TestMode: true,
 		PaidAt: sql.NullTime{Time: time.Date(2026, 12, 3, 1, 2, 3, 0, time.UTC), Valid: true},
 	}
 	result, err := app.sendPaid(context.Background(), order, "middleware")
