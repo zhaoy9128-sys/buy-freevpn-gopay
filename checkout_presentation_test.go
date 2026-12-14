@@ -69,15 +69,17 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 				t.Fatal("incorrect subscription control")
 			}
 			if !subscribe {
-				if strings.Contains(html, `value="nspk"`) || strings.Contains(html, "QR NSPK") {
-					t.Fatal("QR NSPK was exposed on the new checkout")
+				for _, hiddenMethod := range []string{`value="nspk"`, `value="dukpay/bank-card"`, `value="dukpay/sberpay"`} {
+					if strings.Contains(html, hiddenMethod) {
+						t.Fatalf("payment method %s was exposed on the new checkout", hiddenMethod)
+					}
 				}
-				for _, method := range []string{"stripe", "dukpay/yoomoney", "dukpay/bank-card", "dukpay/sberpay"} {
+				for _, method := range []string{"stripe", "dukpay/yoomoney"} {
 					if !strings.Contains(html, `value="`+method+`"`) {
 						t.Fatalf("direct payment method %q missing from checkout", method)
 					}
 				}
-				for _, icon := range []string{"data-payment-icon-stripe", "data-payment-icon-yoomoney", "data-payment-icon-card", "data-payment-icon-sberpay"} {
+				for _, icon := range []string{"data-payment-icon-stripe", "data-payment-icon-yoomoney"} {
 					if !strings.Contains(html, icon) {
 						t.Fatalf("checkout method icon %q missing", icon)
 					}

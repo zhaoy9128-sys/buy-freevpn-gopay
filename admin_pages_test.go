@@ -97,13 +97,13 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 			t.Fatalf("product list omitted %q", value)
 		}
 	}
-	for _, value := range []string{`data-link-yoomoney`, `data-link-bank-card`, `data-link-sberpay`, `data-link-subscribe`} {
+	for _, value := range []string{`data-link-yoomoney`, `data-link-subscribe`} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product links dialog omitted %q", value)
 		}
 	}
-	if strings.Contains(body, `data-link-nspk`) || strings.Contains(body, `QR NSPK`) {
-		t.Fatal("new product links should not offer QR NSPK")
+	if strings.Contains(body, `data-link-nspk`) || strings.Contains(body, `QR NSPK`) || strings.Contains(body, `data-link-bank-card`) || strings.Contains(body, `data-link-sberpay`) {
+		t.Fatal("new product links should only offer Stripe and YooMoney")
 	}
 	if strings.Contains(body, "FirstDiscount") || strings.Contains(body, "RecurringAmount") {
 		t.Fatal("product table referenced order-only fields")

@@ -399,14 +399,12 @@
   <div class="payment-link-options">
     <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 单次付款 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
     <a class="payment-link-option" data-link-yoomoney target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney · 单次付款 ↗</strong><span>俄罗斯钱包 · DukPay 收款</span></a>
-    <a class="payment-link-option" data-link-bank-card target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-card" aria-hidden="true">▰</span>Bank card · 单次付款 ↗</strong><span>银行卡 · DukPay 收款</span></a>
-    <a class="payment-link-option" data-link-sberpay target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/sberpay.png" alt="">SberPay · 单次付款 ↗</strong><span>俄罗斯银行 · DukPay 收款</span></a>
     <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
   </div>
   <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>
   <label class="payment-link-copy">当前链接<input data-links-url readonly aria-label="付款链接"></label>
   <button class="button" type="button" data-links-copy>复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
-  <p class="settings-help">DukPay 付款链接会直接打开所选收款方式；自动续订使用 Stripe，且商品需配置有效订阅套餐。</p>
+  <p class="settings-help">单次付款可选 Stripe 或 YooMoney；自动续订使用 Stripe，且商品需配置有效订阅套餐。</p>
 </dialog>
 
 </body>

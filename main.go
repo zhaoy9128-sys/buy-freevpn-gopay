@@ -358,7 +358,7 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 		for _, channel := range dukPayChannels {
 			channelAvailable[channel.Slug] = dukPayReady && eligibleCurrency && channel.allows(order{Currency: product.Currency, Amount: product.Amount})
 		}
-		data["DukPayReady"] = channelAvailable["yoomoney"] || channelAvailable["bank-card"] || channelAvailable["sberpay"]
+		data["DukPayReady"] = channelAvailable["yoomoney"]
 		data["DukPayYooMoneyReady"] = channelAvailable["yoomoney"]
 		data["DukPayBankCardReady"] = channelAvailable["bank-card"]
 		data["DukPaySberPayReady"] = channelAvailable["sberpay"]
