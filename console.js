@@ -193,7 +193,9 @@ if (paymentLinks) {
   const status = paymentLinks.querySelector('[data-links-status]');
   const choices = [
     [paymentLinks.querySelector('[data-link-stripe]'), 'stripe', '0'],
-    [paymentLinks.querySelector('[data-link-nspk]'), 'nspk', '0'],
+    [paymentLinks.querySelector('[data-link-yoomoney]'), 'dukpay/yoomoney', '0'],
+    [paymentLinks.querySelector('[data-link-bank-card]'), 'dukpay/bank-card', '0'],
+    [paymentLinks.querySelector('[data-link-sberpay]'), 'dukpay/sberpay', '0'],
     [paymentLinks.querySelector('[data-link-subscribe]'), 'stripe', '1'],
   ];
   let selected;

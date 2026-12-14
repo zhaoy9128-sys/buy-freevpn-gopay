@@ -5,9 +5,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v10.css">
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v11.css">
   {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v1.css">{{end}}
-  <script defer src="{{.Prefix}}/assets/console-v11.js"></script>
+  <script defer src="{{.Prefix}}/assets/console-v12.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -202,12 +202,6 @@
   <section class="payments-group" id="other-payment-settings" aria-labelledby="other-payment-title">
     <header><h2 id="other-payment-title">其他设置</h2></header>
     <div class="payments-grid">
-      <section class="payments-card" aria-labelledby="nspk-settings-title">
-        <div class="payments-card-header"><h3 id="nspk-settings-title">QR NSPK</h3><span class="payments-status {{if .NSPKConfigured}}status-live{{else}}status-neutral{{end}}">{{if .NSPKConfigured}}已配置{{else}}待配置{{end}}</span></div>
-        <p class="payments-note">正式环境的 USD/RUB 单次购买可以使用 QR NSPK。付款链接追加 <code>payment_method=nspk</code> 可预选。退款在收款方后台办理。</p>
-        <label class="payments-field-label" for="nspk-webhook">Webhook 回调地址</label>
-        <div class="payments-copy"><input id="nspk-webhook" value="{{.NSPKWebhookURL}}" readonly><button class="button" type="button" data-payment-copy="nspk-webhook">复制</button></div>
-      </section>
       <section class="payments-card" aria-labelledby="test-policy-title">
         <div class="payments-card-header"><h3 id="test-policy-title">沙盒测试权益</h3><span class="payments-status {{if .AllowTestEntitlements}}status-test{{else}}status-neutral{{end}}">{{if .AllowTestEntitlements}}已开启{{else}}已关闭{{end}}</span></div>
         <p class="payments-note">开启后，新增沙盒订单可向中台请求测试权益。续费和取消沿用首期订单设置。</p>
@@ -403,14 +397,16 @@
   <div class="payment-link-top"><div><span class="eyebrow">PAYMENT LINKS</span><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
   <p data-links-product class="settings-help"></p>
   <div class="payment-link-options">
-    <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong>Stripe · 单次付款 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
-    <a class="payment-link-option" data-link-nspk target="_blank" rel="noopener noreferrer"><strong>QR NSPK · 单次付款 ↗</strong><span>银行支付 · 使用商品现有价格</span></a>
-    <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
+    <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 单次付款 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
+    <a class="payment-link-option" data-link-yoomoney target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney · 单次付款 ↗</strong><span>俄罗斯钱包 · DukPay 收款</span></a>
+    <a class="payment-link-option" data-link-bank-card target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-card" aria-hidden="true">▰</span>Bank card · 单次付款 ↗</strong><span>银行卡 · DukPay 收款</span></a>
+    <a class="payment-link-option" data-link-sberpay target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/sberpay.png" alt="">SberPay · 单次付款 ↗</strong><span>俄罗斯银行 · DukPay 收款</span></a>
+    <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
   </div>
   <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>
   <label class="payment-link-copy">当前链接<input data-links-url readonly aria-label="付款链接"></label>
   <button class="button" type="button" data-links-copy>复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
-  <p class="settings-help">QR NSPK 仅支持正式环境单次付款，不支持自动续扣；自动续订需商品已配置有效订阅套餐。</p>
+  <p class="settings-help">DukPay 付款链接会直接打开所选收款方式；自动续订使用 Stripe，且商品需配置有效订阅套餐。</p>
 </dialog>
 
 </body>

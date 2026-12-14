@@ -69,6 +69,9 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 				t.Fatal("incorrect subscription control")
 			}
 			if !subscribe {
+				if strings.Contains(html, `value="nspk"`) || strings.Contains(html, "QR NSPK") {
+					t.Fatal("QR NSPK was exposed on the new checkout")
+				}
 				for _, method := range []string{"stripe", "dukpay/yoomoney", "dukpay/bank-card", "dukpay/sberpay"} {
 					if !strings.Contains(html, `value="`+method+`"`) {
 						t.Fatalf("direct payment method %q missing from checkout", method)
@@ -79,6 +82,9 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 						t.Fatalf("checkout method icon %q missing", icon)
 					}
 				}
+			}
+			if strings.Contains(html, "Choose from the available payment methods on the next step.") {
+				t.Fatal("outdated next-step payment instructions rendered")
 			}
 			if subscribe && !strings.Contains(html, "Automatic renewal:") {
 				t.Fatal("renewal disclosure missing")
@@ -95,6 +101,15 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 			}
 		}
 	}
+	legacy := map[string]any{"Product": p, "Source": "web", "Subscribe": false, "Scheme": "", "Ready": true, "StripeReady": true, "DukPayReady": false, "DukPayYooMoneyReady": false, "DukPayBankCardReady": false, "DukPaySberPayReady": false, "NSPKReady": true, "PaymentMethod": "nspk", "DukPayChannel": "", "Email": "buyer@example.com", "UserID": "", "Device": "", "Origin": "", "CheckoutID": "", "Key": strings.Repeat("a", 48)}
+	var legacyOut bytes.Buffer
+	if err := newTemplates().ExecuteTemplate(&legacyOut, "checkout", legacy); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(legacyOut.String(), `type="hidden" name="payment_method" value="nspk"`) || strings.Contains(legacyOut.String(), `value="nspk">QR NSPK`) {
+		t.Fatal("legacy NSPK checkout link is not preserved without exposing a new option")
+	}
+
 	for _, status := range []string{"pending", "failed", "completed"} {
 		var out bytes.Buffer
 		data := map[string]any{"Order": order{Name: p.Name, Slug: p.Slug, Image: image, Currency: "usd", Amount: 4999, ID: 10000000, Status: status, Email: "buyer@example.com"}, "Origin": "https://xxvpn.co"}

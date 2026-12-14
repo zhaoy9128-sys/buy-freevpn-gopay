@@ -2,13 +2,12 @@ const checkout = document.querySelector('[data-checkout]');
 if (checkout) {
   const paymentMethod = checkout.querySelector('[data-payment-method]');
   if (paymentMethod) {
-    const icons = [...checkout.querySelectorAll('[data-payment-icon] [data-payment-icon-stripe], [data-payment-icon] [data-payment-icon-yoomoney], [data-payment-icon] [data-payment-icon-card], [data-payment-icon] [data-payment-icon-sberpay], [data-payment-icon] [data-payment-icon-nspk]')];
+    const icons = [...checkout.querySelectorAll('[data-payment-icon] [data-payment-icon-stripe], [data-payment-icon] [data-payment-icon-yoomoney], [data-payment-icon] [data-payment-icon-card], [data-payment-icon] [data-payment-icon-sberpay]')];
     const iconForMethod = {
       stripe: '[data-payment-icon-stripe]',
       'dukpay/yoomoney': '[data-payment-icon-yoomoney]',
       'dukpay/bank-card': '[data-payment-icon-card]',
       'dukpay/sberpay': '[data-payment-icon-sberpay]',
-      nspk: '[data-payment-icon-nspk]',
     };
     const updatePaymentIcon = () => {
       const selected = iconForMethod[paymentMethod.value];
