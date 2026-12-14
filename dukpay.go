@@ -569,6 +569,19 @@ var dukPayChannels = [...]dukPayChannel{
 	{"BANK_CARD", "bank-card", "Банковская карта", "Оплата картой на странице банка", 5, 350000},
 }
 
+func checkoutDukPayChannel(method string) (dukPayChannel, bool) {
+	slug, ok := strings.CutPrefix(method, "dukpay/")
+	if !ok {
+		return dukPayChannel{}, false
+	}
+	for _, channel := range dukPayChannels {
+		if channel.Slug == slug {
+			return channel, true
+		}
+	}
+	return dukPayChannel{}, false
+}
+
 func (c dukPayChannel) allows(o order) bool {
 	return o.Currency != "rub" || (o.Amount >= c.MinRUB*100 && o.Amount <= c.MaxRUB*100)
 }
@@ -647,8 +660,8 @@ func parseDukPayAmount(raw string) (int64, error) {
 }
 
 func (a *app) openDukPay(ctx context.Context, o order, channel string, properties map[string]string, cfg dukPayConfig) (string, error) {
-	if o.TestMode == cfg.Live || o.APIClient == "" || (o.Currency != "usd" && o.Currency != "rub") {
-		return "", errors.New("DukPay requires a USD/RUB API order for this environment")
+	if o.TestMode == cfg.Live || (o.APIClient == "" && o.Source != "web" && o.Source != "app") || (o.Currency != "usd" && o.Currency != "rub") {
+		return "", errors.New("DukPay requires an eligible order for this environment")
 	}
 	businessNo := "GP" + strconv.FormatInt(o.ID, 10)
 	res, err := a.db.ExecContext(ctx, "INSERT INTO dukpay_payments(order_id,business_no,status,channel,next_check) VALUES($1,$2,'creating',$3,now()+interval '30 seconds') ON CONFLICT(order_id) DO NOTHING", o.ID, businessNo, channel)
@@ -745,7 +758,7 @@ func (a *app) applyDukPayStatus(ctx context.Context, data dukPayOrderData, test 
 	if err != nil {
 		return err
 	}
-	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 AND api_client_id IS NOT NULL FOR UPDATE", id, test))
+	o, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+" FROM orders WHERE id=$1 AND test_mode=$2 FOR UPDATE", id, test))
 	if err != nil {
 		return err
 	}
@@ -863,7 +876,7 @@ func (a *app) dukpayReturn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var business string
-	if err := a.db.QueryRowContext(r.Context(), "SELECT d.business_no FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE o.checkout_key=$1 AND o.test_mode=$2 AND o.api_client_id IS NOT NULL", key, a.isSandbox()).Scan(&business); err == nil {
+	if err := a.db.QueryRowContext(r.Context(), "SELECT d.business_no FROM dukpay_payments d JOIN orders o ON o.id=d.order_id WHERE o.checkout_key=$1 AND o.test_mode=$2", key, a.isSandbox()).Scan(&business); err == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		_ = a.confirmDukPay(ctx, business, a.isSandbox())
 		cancel()

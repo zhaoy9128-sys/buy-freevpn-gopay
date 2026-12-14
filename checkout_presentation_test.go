@@ -25,12 +25,33 @@ func TestCheckoutBrandAndBillingSummary(t *testing.T) {
 	}
 }
 
+func TestCheckoutDukPayChannelParsing(t *testing.T) {
+	for _, test := range []struct {
+		method string
+		code   string
+	}{
+		{"dukpay/yoomoney", "YOOMONEY"},
+		{"dukpay/bank-card", "BANK_CARD"},
+		{"dukpay/sberpay", "SBER_PAY"},
+	} {
+		channel, ok := checkoutDukPayChannel(test.method)
+		if !ok || channel.Code != test.code {
+			t.Fatalf("checkoutDukPayChannel(%q) = %q, %t", test.method, channel.Code, ok)
+		}
+	}
+	for _, method := range []string{"stripe", "nspk", "dukpay/sbp", "dukpay/"} {
+		if _, ok := checkoutDukPayChannel(method); ok {
+			t.Fatalf("unexpected DukPay channel accepted for %q", method)
+		}
+	}
+}
+
 func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 	image := "https://buy.freevpn.fyi/wp-content/uploads/2026/11/imageye___-_imgi_1_app-icon.png"
 	p := product{Name: "NexrayVPN-SVIP-Year", Slug: "nexrayvpn-svip-year", Image: image, Currency: "usd", Amount: 4999, Plans: []plan{{Scheme: "annual", Period: "year", Interval: 1, Amount: 4999}}}
 	for _, source := range []string{"web", "app"} {
 		for _, subscribe := range []bool{false, true} {
-			data := map[string]any{"Product": p, "Source": source, "Subscribe": subscribe, "Scheme": "", "Ready": true, "Email": "buyer@example.com", "UserID": "buyer-reference", "Device": "device-test", "Key": strings.Repeat("a", 48), "Origin": "https://xxvpn.co", "CheckoutID": "checkout-reference"}
+			data := map[string]any{"Product": p, "Source": source, "Subscribe": subscribe, "Scheme": "", "Ready": true, "StripeReady": true, "DukPayReady": true, "DukPayYooMoneyReady": true, "DukPayBankCardReady": true, "DukPaySberPayReady": true, "NSPKReady": true, "PaymentMethod": "stripe", "DukPayChannel": "", "Email": "buyer@example.com", "UserID": "buyer-reference", "Device": "device-test", "Key": strings.Repeat("a", 48), "Origin": "https://xxvpn.co", "CheckoutID": "checkout-reference"}
 			var out bytes.Buffer
 			if err := newTemplates().ExecuteTemplate(&out, "checkout", data); err != nil {
 				t.Fatal(err)
@@ -46,6 +67,18 @@ func TestCheckoutTemplatesKeepPurchaseContext(t *testing.T) {
 			}
 			if strings.Contains(html, `name="scheme_id"`) != subscribe {
 				t.Fatal("incorrect subscription control")
+			}
+			if !subscribe {
+				for _, method := range []string{"stripe", "dukpay/yoomoney", "dukpay/bank-card", "dukpay/sberpay"} {
+					if !strings.Contains(html, `value="`+method+`"`) {
+						t.Fatalf("direct payment method %q missing from checkout", method)
+					}
+				}
+				for _, icon := range []string{"data-payment-icon-stripe", "data-payment-icon-yoomoney", "data-payment-icon-card", "data-payment-icon-sberpay"} {
+					if !strings.Contains(html, icon) {
+						t.Fatalf("checkout method icon %q missing", icon)
+					}
+				}
 			}
 			if subscribe && !strings.Contains(html, "Automatic renewal:") {
 				t.Fatal("renewal disclosure missing")

@@ -230,6 +230,22 @@ func testDukPayDatabaseLifecycle(t *testing.T, a *app) {
 	if e := a.db.QueryRow("SELECT count(*) FROM payment_api_deliveries WHERE order_id=$1", id).Scan(&count); e != nil || count != 1 {
 		t.Fatal("callback queued incorrectly", e, count)
 	}
+	var webOrderID int64
+	if e := a.db.QueryRow("INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,test_mode,payment_method) VALUES($1,'mock-web','DukPay web checkout',125,'usd','web','buyer@example.com',true,'dukpay') RETURNING id", token()).Scan(&webOrderID); e != nil {
+		t.Fatal("create browser checkout order", e)
+	}
+	webBusiness := "GP" + strconv.FormatInt(webOrderID, 10)
+	if _, e := a.db.Exec("INSERT INTO dukpay_payments(order_id,business_no,status) VALUES($1,$2,'init')", webOrderID, webBusiness); e != nil {
+		t.Fatal("create browser DukPay state", e)
+	}
+	webPayment := dukPayOrderData{OrderNo: "mock-web-provider", BusinessNo: webBusiness, Status: "success", Currency: "USD", OrderAmount: "1.25"}
+	if e := a.applyDukPayStatus(context.Background(), webPayment, true); e != nil {
+		t.Fatal("apply browser checkout payment", e)
+	}
+	var webDeliveries int
+	if e := a.db.QueryRow("SELECT count(*) FROM deliveries WHERE order_id=$1 AND destination='middleware'", webOrderID).Scan(&webDeliveries); e != nil || webDeliveries != 1 {
+		t.Fatal("browser payment was not queued for middleware delivery", e, webDeliveries)
+	}
 }
 
 func testDukPayHostedAPI(t *testing.T, a *app, cfg dukPayConfig, platform *rsa.PrivateKey) {

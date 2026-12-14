@@ -97,6 +97,11 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 			t.Fatalf("product list omitted %q", value)
 		}
 	}
+	for _, value := range []string{`data-link-yoomoney`, `data-link-bank-card`, `data-link-sberpay`} {
+		if strings.Contains(body, value) {
+			t.Fatalf("product links dialog should retain its original options, found %q", value)
+		}
+	}
 	if strings.Contains(body, "FirstDiscount") || strings.Contains(body, "RecurringAmount") {
 		t.Fatal("product table referenced order-only fields")
 	}

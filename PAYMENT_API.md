@@ -200,26 +200,22 @@ Stripe-Signature: t=示例时间戳,v1=Stripe生成的签名
 
 正式与沙盒共用地址，各自使用对应的 Stripe 签名密钥。监听 `checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`、`checkout.session.expired`、`invoice.paid`、`customer.subscription.updated`、`customer.subscription.deleted`。退款事件 `refund.created`、`refund.updated`、`refund.failed`、`charge.refund.updated` 用于内部对账。
 
-## DukPay 支付
+## DukPay 俄罗斯单次付款
 
-DukPay 只开放以下三种付款方式：**YooMoney、SberPay、银行卡（BANK_CARD）**。选择页只显示这三种。直接渠道接口分别是 `/dukpay/yoomoney`、`/dukpay/sberpay` 和 `/dukpay/bank-card`。旧的 SBP、Tinkoff Pay、DCB 请求不再支持。
+俄区 DukPay 仅提供以下三个直连付款接口：YooMoney、银行卡、SberPay。每个请求会直接拉起指定渠道，不显示渠道选择页。三个接口均为单次付款。
 
-正式 DukPay API 当前返回 HTTP 404，尚未验证正式收银台。沙盒 YooMoney 曾创建出 `100 RUB` 的支付链接。正式密钥已配置，但正式接口路由未确认。
+支付环境由支付后台的「支付设置」决定。正式环境请求使用 /api/v1/，沙盒环境固定使用 /go-pay/api/v1/。请求头使用支付后台给对应网站分配的凭据。
 
-### DukPay 单次付款
+### YooMoney
 
-三种方式都需要 `request_id`、`email`、`amount` 和买家公网 `client_ip`。俄区建议使用 `RUB`。每笔新订单使用新的 `request_id`，创建超时重试时保持原值。
-
-**YooMoney**
-
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/yoomoney
+~~~http
+POST https://buy.freevpn.fyi/api/v1/payments/dukpay/yoomoney
 Content-Type: application/json
 X-Client-Id: YOUR_CLIENT_ID
 Authorization: Bearer YOUR_TOKEN
 
 {
-  "request_id": "dukpay-yoomoney-001",
+  "request_id": "ru-yoomoney-10001",
   "product": "VIP Monthly",
   "product_code": "vip-month",
   "email": "buyer@example.com",
@@ -228,18 +224,18 @@ Authorization: Bearer YOUR_TOKEN
   "region": "RU",
   "client_ip": "77.88.8.8"
 }
-```
+~~~
 
-**SberPay**
+### 银行卡
 
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/sberpay
+~~~http
+POST https://buy.freevpn.fyi/api/v1/payments/dukpay/bank-card
 Content-Type: application/json
 X-Client-Id: YOUR_CLIENT_ID
 Authorization: Bearer YOUR_TOKEN
 
 {
-  "request_id": "dukpay-sberpay-001",
+  "request_id": "ru-bank-card-10001",
   "product": "VIP Monthly",
   "product_code": "vip-month",
   "email": "buyer@example.com",
@@ -248,18 +244,18 @@ Authorization: Bearer YOUR_TOKEN
   "region": "RU",
   "client_ip": "77.88.8.8"
 }
-```
+~~~
 
-**银行卡**
+### SberPay
 
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/bank-card
+~~~http
+POST https://buy.freevpn.fyi/api/v1/payments/dukpay/sberpay
 Content-Type: application/json
 X-Client-Id: YOUR_CLIENT_ID
 Authorization: Bearer YOUR_TOKEN
 
 {
-  "request_id": "dukpay-bank-card-001",
+  "request_id": "ru-sberpay-10001",
   "product": "VIP Monthly",
   "product_code": "vip-month",
   "email": "buyer@example.com",
@@ -268,138 +264,37 @@ Authorization: Bearer YOUR_TOKEN
   "region": "RU",
   "client_ip": "77.88.8.8"
 }
-```
+~~~
 
-**让买家自行选择方式**
+每笔新订单都使用新的 request_id。超时后重试同一笔订单时，沿用原 request_id、接口地址和请求体。email、amount 和 request_id 必填。product、product_code、currency、region、client_ip 按示例传入。金额是最终应付金额，币种为 RUB，client_ip 必须是买家的公网 IP。示例 IP 仅用于接口联调。
 
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay
-Content-Type: application/json
-X-Client-Id: YOUR_CLIENT_ID
-Authorization: Bearer YOUR_TOKEN
+三个接口的成功响应格式相同，payment_method 为 dukpay，payment_url 是所选渠道的收银台地址：
 
-{
-  "request_id": "dukpay-select-001",
-  "product": "VIP Monthly",
-  "product_code": "vip-month",
-  "email": "buyer@example.com",
-  "amount": "100.00",
-  "currency": "RUB",
-  "region": "RU",
-  "client_ip": "77.88.8.8"
-}
-```
-
-直连接口返回对应收银台的 `data.payment_url`。选择页接口返回支付站付款页的 `data.payment_url`。前端打开该链接即可。成功响应还包含支付站订单 `data.id`、`data.status`、`data.paid` 和 `data.test_mode`。付款完成以 `status: "completed"` 且 `paid: true` 为准。示例 IP 仅供格式参考，实际应传买家公网 IP。
-
-### DukPay 自动续费订阅
-
-订阅使用 YooMoney 授权流程，不通过单次付款的渠道路径创建。DukPay 订阅要求 RUB、公网 `client_ip` 和稳定的 `device_id`。
-
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/subscriptions/dukpay
-Content-Type: application/json
-X-Client-Id: YOUR_CLIENT_ID
-Authorization: Bearer YOUR_TOKEN
-
-{
-  "request_id": "dukpay-sub-001",
-  "product": "VIP Monthly",
-  "product_code": "vip-month",
-  "email": "buyer@example.com",
-  "amount": "100.00",
-  "currency": "RUB",
-  "region": "RU",
-  "client_ip": "77.88.8.8",
-  "device_id": "buyer-device-001",
-  "interval": "month",
-  "interval_count": 1
-}
-```
-
-`amount` 是每期金额。支持周、月、季、年周期。周付传 `week`，月付传 `month`，季付传 `quarter` 或 `month` 加 `interval_count: 3`，年付传 `year`。首期确认后保存 `data.subscription_id`。每次续费会生成独立订单，并发送独立付款通知。单次购买不提供退款接口。
-
-### DukPay 查询订单
-
-```http
-GET https://buy.freevpn.fyi/go-pay/api/v1/payments/10000135
-X-Client-Id: YOUR_CLIENT_ID
-Authorization: Bearer YOUR_TOKEN
-```
-
-将订单号替换为创建响应或付款通知中的 `data.id`。每个客户端只能查询自己创建的订单。
-
-### DukPay 到期取消订阅
-
-```http
-POST https://buy.freevpn.fyi/go-pay/api/v1/subscriptions/10000061/cancel
-X-Client-Id: YOUR_CLIENT_ID
-Authorization: Bearer YOUR_TOKEN
-```
-
-将订阅号替换为首期成功后取得的 `data.subscription_id`，请求体留空。取消成功后停止后续自动扣款，当前已付周期仍可使用到 `current_period_end`。
-
-```json
+~~~json
 {
   "success": true,
   "data": {
-    "subscription_id": 10000061,
-    "payment_method": "dukpay",
-    "status": "canceled",
-    "auto_renew": false,
-    "current_period_end": "2027-01-10T08:00:00Z"
-  }
-}
-```
-
-### DukPay 付款成功通知官网
-
-在支付后台分别设置该客户端的沙盒回调地址和正式回调地址。支付站收到并验证 DukPay 成功回调后，向官网发送 `payment.completed`。官网按 `event_id` 去重，处理成功返回 HTTP `200` 和 `{"success":true}`，处理失败返回非 `2xx` 让支付站重试。
-
-官网回调请求示例：
-
-```http
-POST https://merchant.example.com/payments/webhook
-Content-Type: application/json
-X-Client-Id: YOUR_CLIENT_ID
-Authorization: Bearer YOUR_TOKEN
-Idempotency-Key: https://buy.freevpn.fyi/api-payment/10000135
-
-{
-  "event": "payment.completed",
-  "event_id": "https://buy.freevpn.fyi/api-payment/10000135",
-  "success": true,
-  "data": {
-    "id": 10000135,
-    "request_id": "dukpay-yoomoney-001",
+    "id": 10000100,
+    "request_id": "ru-yoomoney-10001",
     "product": "VIP Monthly",
     "product_code": "vip-month",
     "email": "buyer@example.com",
     "amount": "100.00",
     "currency": "RUB",
     "payment_method": "dukpay",
-    "status": "completed",
-    "paid": true,
-    "test_mode": true,
+    "region": "RU",
+    "status": "pending",
+    "paid": false,
+    "test_mode": false,
+    "payment_url": "https://provider-checkout.example/...",
+    "receipt_url": "https://buy.freevpn.fyi/orders-success/?key=...",
+    "transaction_id": "",
+    "paid_at": "",
     "is_subscription": false,
     "is_renewal": false,
     "subscription_id": 0
   }
 }
-```
+~~~
 
-### DukPay 平台 Webhook
-
-DukPay 将通知发送到支付站，官网不需要配置此地址。沙盒地址：
-
-```http
-POST https://buy.freevpn.fyi/go-pay/dukpay/webhook
-```
-
-正式地址：
-
-```http
-POST https://buy.freevpn.fyi/dukpay/webhook/live
-```
-
-支付站负责验签、解密、校验金额和订单状态，再更新订单并通知官网。订阅扣款回调也由支付站处理。
+前端打开完整的 data.payment_url。以 data.status 为 completed 且 data.paid 为 true 判断付款成功。沙盒地址示例为 https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/yoomoney，按需将尾部渠道分别替换为 bank-card 或 sberpay。

@@ -171,8 +171,13 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	if method == "" {
 		method = "stripe"
 	}
-	if method != "stripe" && method != "nspk" {
+	directChannel, isDukPay := checkoutDukPayChannel(method)
+	if method != "stripe" && method != "nspk" && !isDukPay {
 		http.Error(w, "Invalid payment method", 400)
+		return
+	}
+	if isDukPay && o.Period != "" {
+		http.Error(w, "DukPay direct checkout links support one-time payments only", 400)
 		return
 	}
 	if method == "nspk" && (!a.nspkReady() || o.Period != "" || (o.Currency != "usd" && o.Currency != "rub")) {
@@ -205,8 +210,12 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 	// Atomically choose a gateway so retries cannot charge the same order twice
 	// through two different providers.
 	var claimed int64
+	orderMethod := method
+	if isDukPay {
+		orderMethod = "dukpay"
+	}
 	err = a.db.QueryRowContext(ctx, `UPDATE orders SET payment_method=$2
-		WHERE id=$1 AND status='pending' AND (payment_method=$2 OR (payment_method='' AND ($2='stripe' OR stripe_session IS NULL OR stripe_session=''))) RETURNING id`, saved.ID, method).Scan(&claimed)
+		WHERE id=$1 AND status='pending' AND (payment_method=$2 OR (payment_method='' AND ($2='stripe' OR stripe_session IS NULL OR stripe_session=''))) RETURNING id`, saved.ID, orderMethod).Scan(&claimed)
 	if err != nil || (saved.Session != "" && method != "stripe") {
 		http.Error(w, "This checkout already uses another payment method. Open a new checkout to change it.", 409)
 		return
@@ -216,6 +225,30 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			log.Printf("order %d QR NSPK: %v", saved.ID, e)
 			http.Error(w, "Unable to open QR NSPK payment. Please retry this checkout or contact support.", 502)
+			return
+		}
+		respond(w, 200, map[string]string{"url": link})
+		return
+	}
+	if isDukPay {
+		cfg, e := a.loadDukPayConfig(ctx, saved.TestMode, true)
+		if e != nil {
+			http.Error(w, "DukPay is not configured for this environment", 503)
+			return
+		}
+		clientIP := paymentClientIP(r)
+		if clientIP == "" {
+			http.Error(w, "Could not determine the buyer's public IP for DukPay", 400)
+			return
+		}
+		if !directChannel.allows(saved) {
+			http.Error(w, "The amount is outside this DukPay channel's limits", 400)
+			return
+		}
+		link, e := a.openDukPay(ctx, saved, directChannel.Code, dukPayProperties(directChannel.Code, clientIP, saved.Name, "", ""), cfg)
+		if e != nil {
+			log.Printf("order %d DukPay %s: %v", saved.ID, directChannel.Code, e)
+			http.Error(w, "Unable to open DukPay payment. Please retry this checkout or contact support.", 502)
 			return
 		}
 		respond(w, 200, map[string]string{"url": link})

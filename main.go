@@ -347,6 +347,35 @@ func (a *app) pageStatus(w http.ResponseWriter, status int, name string, data ma
 	}
 	data["Sandbox"] = a.isSandbox()
 	data["NSPKReady"] = a.nspkReady()
+	if name == "checkout" {
+		dukPayReady := a.dukpayReady(a.isSandbox())
+		product, hasProduct := data["Product"].(product)
+		eligibleCurrency := hasProduct && (product.Currency == "usd" || product.Currency == "rub")
+		channelAvailable := make(map[string]bool, len(dukPayChannels))
+		for _, channel := range dukPayChannels {
+			channelAvailable[channel.Slug] = dukPayReady && eligibleCurrency && channel.allows(order{Currency: product.Currency, Amount: product.Amount})
+		}
+		data["DukPayReady"] = channelAvailable["yoomoney"] || channelAvailable["bank-card"] || channelAvailable["sberpay"]
+		data["DukPayYooMoneyReady"] = channelAvailable["yoomoney"]
+		data["DukPayBankCardReady"] = channelAvailable["bank-card"]
+		data["DukPaySberPayReady"] = channelAvailable["sberpay"]
+		data["StripeReady"] = a.ready()
+		method, _ := data["PaymentMethod"].(string)
+		switch {
+		case method == "dukpay/yoomoney":
+			data["Ready"] = data["DukPayYooMoneyReady"]
+		case method == "dukpay/bank-card":
+			data["Ready"] = data["DukPayBankCardReady"]
+		case method == "dukpay/sberpay":
+			data["Ready"] = data["DukPaySberPayReady"]
+		case method == "nspk":
+			data["Ready"] = data["NSPKReady"]
+		case data["Subscribe"] == true:
+			data["Ready"] = data["StripeReady"]
+		default:
+			data["Ready"] = data["StripeReady"] == true || data["DukPayReady"] == true || data["NSPKReady"] == true
+		}
+	}
 	data["NSPKConfigured"] = nspkKey() != ""
 	data["NSPKWebhookURL"] = a.base + "/nspk/webhook"
 	if name == "login" || name == "admin" {
@@ -455,8 +484,17 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 	if method == "" {
 		method = "stripe"
 	}
-	if method != "stripe" && method != "nspk" {
+	directChannel, isDukPay := checkoutDukPayChannel(method)
+	if method != "stripe" && method != "nspk" && !isDukPay {
 		http.Error(w, "Invalid payment method", 400)
+		return
+	}
+	if isDukPay && subscribe == "1" {
+		http.Error(w, "DukPay direct links support one-time payments only", 400)
+		return
+	}
+	if isDukPay && ((p.Currency != "usd" && p.Currency != "rub") || !directChannel.allows(order{Currency: p.Currency, Amount: p.Amount})) {
+		http.Error(w, "The product currency or amount is not supported by this DukPay channel", 400)
 		return
 	}
 	if method == "nspk" && (subscribe == "1" || !a.nspkReady()) {
@@ -472,7 +510,7 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token(), "PaymentMethod": method})
+	a.page(w, "checkout", map[string]any{"Product": p, "Source": source, "Email": q.Get("email"), "UserID": userID, "Device": device, "Origin": origin, "CheckoutID": q.Get("checkout_id"), "Subscribe": subscribe == "1", "Scheme": scheme, "Key": token(), "PaymentMethod": method, "DukPayChannel": directChannel.Code})
 }
 
 func cleanEmail(raw string) string {
