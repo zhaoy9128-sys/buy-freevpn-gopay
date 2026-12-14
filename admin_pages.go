@@ -227,7 +227,8 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			var p paymentLogRow
 			err = rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Amount, &p.Currency, &p.Status, &p.Method, &p.Source, &p.Email, &p.UserID, &p.Device, &p.Origin, &p.CreatedAt, &p.PaidAt, &p.Renewal, &p.TestMode, &p.Legacy, &p.StripeRef, &p.MiddlewareStatus, &p.MiddlewareAttempts, &p.MiddlewareResult, &p.WebsiteStatus, &p.WebsiteAttempts, &p.WebsiteResult, &p.SubscriptionID, &p.SubscriptionPurchase, &p.AllowTestEntitlements, &p.APIClient)
 			p.StripeLabel, p.StripeTone = paymentStripeState(p.Status, p.StripeRef, p.Legacy)
-			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, false, p.Legacy, p.MiddlewareStatus, p.APIClient == "", "中台推送成功")
+			middlewareApplicable := p.APIClient == "" || p.Method == "dukpay"
+			p.MiddlewareLabel, p.MiddlewareTone = paymentDeliveryState(p.Status, false, p.Legacy, p.MiddlewareStatus, middlewareApplicable, "中台推送成功")
 			p.WebsiteApplicable = (p.Source == "web" && p.Origin != "") || p.APIClient != ""
 			p.WebsiteLabel, p.WebsiteTone = paymentDeliveryState(p.Status, p.TestMode, p.Legacy, p.WebsiteStatus, p.WebsiteApplicable, "回传成功")
 			paymentLogs = append(paymentLogs, p)
