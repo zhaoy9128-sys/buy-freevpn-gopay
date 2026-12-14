@@ -1,3 +1,67 @@
+const shell = document.querySelector('.app-shell');
+if (shell) {
+  const rail = shell.querySelector('.rail-toggle');
+  const menu = shell.querySelector('.nav-toggle');
+  const nav = shell.querySelector('#console-nav');
+  const mobile = window.matchMedia('(max-width: 900px)');
+  rail.hidden = menu.hidden = false;
+  for (const link of nav.querySelectorAll('a')) {
+    link.title = link.textContent.trim();
+    link.setAttribute('aria-label', link.title);
+  }
+  function toggleRail(compact) {
+    shell.classList.toggle('compact', compact);
+    rail.title = compact ? '展开侧栏' : '收起侧栏';
+    rail.setAttribute('aria-label', rail.title);
+    rail.setAttribute('aria-expanded', String(!compact));
+  }
+  try { toggleRail(localStorage.getItem('console.compact') === '1'); } catch {}
+  rail.addEventListener('click', () => {
+    const compact = !shell.classList.contains('compact');
+    toggleRail(compact);
+    try { localStorage.setItem('console.compact', compact ? '1' : '0'); } catch {}
+  });
+  function showMenu(open) {
+    menu.setAttribute('aria-expanded', String(open));
+    nav.hidden = mobile.matches && !open;
+  }
+  showMenu(false);
+  mobile.addEventListener('change', () => showMenu(false));
+  menu.addEventListener('click', () => showMenu(nav.hidden));
+  document.addEventListener('keydown', event => {
+    if (mobile.matches && !nav.hidden && event.key === 'Escape') {
+      showMenu(false);
+      menu.focus();
+    }
+  });
+
+  // Keep the server-rendered table usable when scripts are disabled.
+  for (const table of shell.querySelectorAll('.panel table, .recent-card table')) {
+    if (!table.tHead || !table.tBodies.length) continue;
+    const headings = Array.from(table.tHead.rows[0].cells, th => th.textContent.trim());
+    for (const row of table.tBodies[0].rows) {
+      if (row.cells.length !== headings.length) continue;
+      for (const cell of row.cells) {
+        const content = document.createElement('div');
+        content.className = 'cell-content';
+        content.append(...cell.childNodes);
+        cell.dataset.label = headings[cell.cellIndex];
+        cell.append(content);
+      }
+    }
+    table.classList.add('responsive-list');
+  }
+  for (const note of shell.querySelectorAll('.payment-reference, .payment-result, .catalog-result')) {
+    if (note.textContent.trim().length < 28) continue;
+    const details = document.createElement('details');
+    const label = document.createElement('summary');
+    label.textContent = note.classList.contains('payment-reference') ? '查看完整信息' : '查看回执';
+    details.className = 'result-detail';
+    note.replaceWith(details);
+    details.append(label, note);
+  }
+}
+
 const passwordToggle = document.querySelector('[data-password-toggle]');
 if (passwordToggle) {
   const password = document.getElementById(passwordToggle.getAttribute('aria-controls'));
@@ -17,7 +81,7 @@ if (overview) {
   const revenue = overview.querySelector('[data-chart="revenue"]');
   const donut = overview.querySelector('[data-chart="mix"]');
   const tooltip = overview.querySelector('[data-tooltip]');
-  const palette = ['#0f8b72', '#5475e5', '#eaa353'];
+  const palette = ['#2563eb', '#0ba58e', '#ed9c35'];
   let chartLayout;
   let hoverIndex = -1;
   let resizeFrame;
@@ -43,18 +107,18 @@ if (overview) {
   function drawRevenue() {
     const { ctx, width, height } = surface(revenue);
     if (width < 80 || !points.length) return;
-    const left = width < 420 ? 42 : 48;
+    const left = width < 420 ? 43 : 61;
     const right = width - 28;
     const top = 14;
     const bottom = height - 29;
     const plotWidth = right - left;
     const plotHeight = bottom - top;
     const maxAmount = Math.max(100, ...points.map(point => point.Gross)) * 1.2;
-    const maxCount = Math.max(1, ...points.map(point => point.Count)) * 1.2;
+    const maxCount = Math.ceil(Math.max(1, ...points.map(point => point.Count)) / 4) * 4;
     const x = index => left + plotWidth * index / Math.max(1, points.length - 1);
     const y = value => bottom - plotHeight * value / maxAmount;
     chartLayout = { left, right, top, bottom, plotWidth };
-    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.font = '11px Inter, system-ui, sans-serif';
     ctx.textBaseline = 'middle';
 
     for (let i = 0; i <= 4; i++) {
@@ -65,26 +129,26 @@ if (overview) {
       ctx.moveTo(left, gridY);
       ctx.lineTo(right, gridY);
       ctx.stroke();
-      ctx.fillStyle = '#9ba7b5';
+      ctx.fillStyle = '#63738c';
       ctx.textAlign = 'right';
-      ctx.fillText((maxAmount * (1 - i / 4) / 100).toLocaleString('en-US', { maximumFractionDigits: 1 }), left - 10, gridY);
+      ctx.fillText((maxAmount * (1 - i / 4) / 100).toLocaleString('en-US', { maximumFractionDigits: 1 }), left - 8, gridY, left - 9);
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#a8b4cf';
-      ctx.fillText(String(Math.ceil(maxCount * (1 - i / 4))), right + 7, gridY);
+      ctx.fillStyle = '#63738c';
+      ctx.fillText(String(Math.ceil(maxCount * (1 - i / 4))), right + 7, gridY, 21);
     }
     const labelEvery = Math.max(1, Math.ceil(points.length / (width < 450 ? 4 : 7)));
     points.forEach((point, index) => {
       if (index % labelEvery === 0 || index === points.length - 1) {
         if (index !== points.length - 1 && points.length - 1 - index < labelEvery / 2) return;
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#a0adbb';
+        ctx.fillStyle = '#63738c';
         ctx.fillText(point.Date, x(index), height - 10);
       }
     });
 
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    gradient.addColorStop(0, '#0f8b7224');
-    gradient.addColorStop(1, '#0f8b7201');
+    gradient.addColorStop(0, '#2563eb24');
+    gradient.addColorStop(1, '#2563eb01');
     ctx.beginPath();
     ctx.moveTo(x(0), bottom);
     points.forEach((point, index) => ctx.lineTo(x(index), y(point.Gross)));
@@ -94,13 +158,13 @@ if (overview) {
     ctx.fill();
 
     const barWidth = Math.max(2, Math.min(8, plotWidth / points.length * .35));
-    ctx.fillStyle = '#5475e53a';
+    ctx.fillStyle = '#0ba58e3a';
     points.forEach((point, index) => {
       const h = plotHeight * point.Count / maxCount;
       ctx.fillRect(x(index) - barWidth / 2, bottom - h, barWidth, h);
     });
     ctx.beginPath();
-    ctx.strokeStyle = '#0f8b72';
+    ctx.strokeStyle = '#2563eb';
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     points.forEach((point, index) => {
@@ -122,7 +186,7 @@ if (overview) {
       ctx.arc(x(hoverIndex), y(point.Gross), 4, 0, Math.PI * 2);
       ctx.fillStyle = '#fff';
       ctx.fill();
-      ctx.strokeStyle = '#0f8b72';
+      ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 2;
       ctx.stroke();
     }
@@ -131,19 +195,20 @@ if (overview) {
   function drawMix() {
     const { ctx, width, height } = surface(donut);
     const total = mix.reduce((sum, group) => sum + group.Count, 0);
-    const radius = Math.min(width, height) / 2 - 15;
+    const radius = Math.min(width, height) / 2 - 12;
+    if (radius <= 0) return;
     const cx = width / 2;
     const cy = height / 2;
-    ctx.lineWidth = 15;
+    ctx.lineWidth = 19;
     ctx.beginPath();
     ctx.strokeStyle = '#eff3f5';
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     let start = -Math.PI / 2;
     mix.forEach((group, index) => {
-      if (!total) return;
+      if (!total || !group.Count) return;
       const segment = group.Count / total * Math.PI * 2;
-      const gap = mix.length > 1 ? .045 : 0;
+      const gap = group.Count < total ? Math.min(.025, segment / 4) : 0;
       ctx.beginPath();
       ctx.strokeStyle = palette[index % palette.length];
       ctx.arc(cx, cy, radius, start + gap, start + segment - gap);

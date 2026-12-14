@@ -1,8 +1,8 @@
 {{define "admin-overview"}}
 {{$o := .Overview}}
 <div class="section-heading overview-heading">
-  <div><span class="eyebrow-label">支付与订阅</span><h1>经营概览</h1><p>收款、订阅与订单表现，一目了然。</p></div>
-  <a class="button" href="{{.Prefix}}/admin/?view=payment_logs">{{template "nav-icon" "payment_logs"}}查看支付日志</a>
+  <div><h1>经营概览</h1></div>
+  <a class="button" href="{{.Prefix}}/admin/?view=payment_logs">{{template "nav-icon" "payment_logs"}}支付日志</a>
 </div>
 <form class="overview-filters" action="{{.Prefix}}/admin/" method="get">
   <input type="hidden" name="view" value="overview">
@@ -16,14 +16,14 @@
 </form>
 <div class="metrics revenue-metrics">
   <article class="metric metric-highlight"><div class="metric-label">收款总额<span class="metric-icon">{{template "nav-icon" "payments"}}</span></div><strong><small>{{upper $o.Filters.Currency}}</small>{{adminMoney $o.Gross}}</strong><span class="metric-caption">{{$o.Change}}</span></article>
-  <article class="metric"><div class="metric-label">扣除退款后<span class="metric-icon blue">{{template "nav-icon" "overview"}}</span></div><strong><small>{{upper $o.Filters.Currency}}</small>{{adminMoney $o.Net}}</strong><span class="metric-caption">已减成功退款 {{adminMoney $o.Refunds}} · 未扣手续费</span></article>
+  <article class="metric"><div class="metric-label">净收款额<span class="metric-icon blue">{{template "nav-icon" "overview"}}</span></div><strong><small>{{upper $o.Filters.Currency}}</small>{{adminMoney $o.Net}}</strong><span class="metric-caption">退款 {{adminMoney $o.Refunds}} · 未扣手续费</span></article>
   <article class="metric"><div class="metric-label">已付款订单<span class="metric-icon violet">{{template "nav-icon" "orders"}}</span></div><strong>{{$o.Paid}}<small>笔</small></strong><span class="metric-caption">平均每单 {{upper $o.Filters.Currency}} {{adminMoney $o.Average}}</span></article>
   <article class="metric"><div class="metric-label">生效订阅<span class="metric-icon amber">{{template "nav-icon" "subscriptions"}}</span></div><strong>{{$o.Active}}<small>份</small></strong><span class="metric-caption">其中 {{$o.CancelAtEnd}} 份已关闭自动续费</span></article>
 </div>
 <div class="analytics-grid" data-overview="{{$o.ChartJSON}}">
   <article class="analytics-card trend-card">
-    <div class="card-heading"><div><h2>收入趋势</h2><p>按日汇总已付款金额与付款笔数</p></div><span class="unit-label">{{upper $o.Filters.Currency}}</span></div>
-    <div class="chart-legend"><span><i class="legend-dot teal"></i>收款金额</span><span><i class="legend-dot blue"></i>已付款笔数</span></div>
+    <div class="card-heading"><div><h2>收入趋势</h2><p>每日收款金额与已付款笔数</p></div><span class="unit-label">{{upper $o.Filters.Currency}}</span></div>
+    <div class="chart-legend"><span><i class="legend-dot revenue"></i>收款金额</span><span><i class="legend-dot blue"></i>已付款笔数</span></div>
     <div class="chart-canvas-wrap"><canvas data-chart="revenue" role="img" aria-label="每日收款金额和已付款订单数趋势"></canvas><div class="chart-tooltip" data-tooltip hidden></div></div>
     {{if not $o.Paid}}<p class="chart-empty-note">所选范围暂无已付款订单，完成付款后会自动统计。</p>{{end}}
     <details class="chart-data"><summary>查看每日数据</summary><div class="table-scroll"><table><thead><tr><th>日期</th><th>收款（{{upper $o.Filters.Currency}}）</th><th>退款（{{upper $o.Filters.Currency}}）</th><th>已付款笔数</th></tr></thead><tbody>{{range $o.Daily}}<tr><td>{{.Date}}</td><td>{{adminMoney .Gross}}</td><td>{{adminMoney .Refunds}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div></details>
@@ -60,5 +60,5 @@
     <div class="table-scroll"><table><thead><tr><th>订单</th><th>商品</th><th>来源</th><th>金额</th><th>状态</th><th>下单时间</th></tr></thead><tbody>{{range $o.Recent}}<tr><td><a href="{{$.Prefix}}/admin/?view=orders&amp;q={{.ID}}">#{{.ID}}</a>{{if .Renewal}}<small>订阅续费</small>{{end}}</td><td>{{.Name}}</td><td>{{if eq .Source "app"}}App{{else}}网站{{end}}</td><td class="nowrap">{{upper $o.Filters.Currency}} {{adminMoney .Amount}}</td><td><span class="pill {{statusTone .Status}}">{{statusLabel .Status}}</span></td><td class="nowrap">{{.Time}}</td></tr>{{else}}<tr><td class="empty" colspan="6">所选范围暂无订单，可切换环境或时间查看。</td></tr>{{end}}</tbody></table></div>
   </article>
 </div>
-<p class="analytics-footnote">统计口径 · 收款按付款确认时间，退款按成功退款的状态确认时间，均使用北京时间；收入未扣 Stripe 手续费。历史导入订单未计入。生效订阅为所选环境、币种的当前数量，在售商品共 {{$o.Products}} 个。</p>
+<p class="analytics-footnote">收款按付款确认时间，退款按成功退款的状态确认时间，均使用北京时间。收入未扣渠道手续费。历史导入订单未计入。生效订阅为所选环境、币种的当前数量，在售商品共 {{$o.Products}} 个。</p>
 {{end}}

@@ -5,14 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v11.css">
-  {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v1.css">{{end}}
-  <script defer src="{{.Prefix}}/assets/console-v14.js"></script>
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v12.css">
+  {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v2.css">{{end}}
+  <script defer src="{{.Prefix}}/assets/console-v15.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
 {{define "console-brand"}}
-<div class="console-brand"><span class="brand-mark" aria-hidden="true">B</span><span>Buy VPN<small>支付管理</small></span></div>
+<div class="console-brand"><span class="brand-mark" aria-hidden="true">{{template "nav-icon" "wallet"}}</span><span>Buy VPN<small>支付管理</small></span></div>
 {{end}}
 
 {{define "nav-icon"}}
@@ -26,6 +26,16 @@
   {{else if eq . "payment_logs"}}<path d="M3 12h4l3-8 4 16 3-8h4"/>
   {{else if eq . "payments"}}<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18M7 14h4"/>
   {{else if eq . "api_clients"}}<circle cx="8" cy="10" r="4"/><path d="m11 13 6.5 6.5 3-3-2-2-1.5 1.5-2-2 1.5-1.5-2-2L12 13"/>
+  {{else if eq . "copy"}}<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  {{else if eq . "link"}}<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  {{else if eq . "log-out"}}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" />
+  {{else if eq . "menu"}}<line x1="4" x2="20" y1="12" y2="12" /><line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="20" y1="18" y2="18" />
+  {{else if eq . "panel-left"}}<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" />
+  {{else if eq . "plus"}}<path d="M5 12h14" /><path d="M12 5v14" />
+  {{else if eq . "search"}}<circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+  {{else if eq . "undo-2"}}<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+  {{else if eq . "user-round"}}<circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" />
+  {{else if eq . "wallet"}}<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
   {{end}}
 </svg>
 {{end}}
@@ -34,13 +44,9 @@
 {{template "console-head" .}}
 <body class="login-screen">
   <main class="login-shell">
-    <div class="login-cover">
-      {{template "console-brand"}}
-      <div class="login-art" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-      <div class="cover-copy"><strong>支付工作台</strong><p>管理商品、订单、订阅与同步记录。</p></div>
-    </div>
     <div class="login-body">
       <div class="login-form-wrap">
+        {{template "console-brand"}}
         <h1>登录后台</h1>
         <form method="post" action="{{.Prefix}}/admin/login">
           {{if .RefundOrder}}<input type="hidden" name="refund_order" value="{{.RefundOrder}}">{{end}}
@@ -68,14 +74,18 @@
   <div class="app-shell">
     <aside class="sidebar">
       {{template "console-brand"}}
-      <nav aria-label="后台导航">
+      <button class="nav-toggle button" type="button" aria-expanded="false" aria-controls="console-nav" hidden>{{template "nav-icon" "menu"}}菜单</button>
+      <nav id="console-nav" aria-label="后台导航">
+        <span class="nav-group">业务管理</span>
         <a href="{{.Prefix}}/admin/?view=overview" {{if eq .View "overview"}}aria-current="page"{{end}}>{{template "nav-icon" "overview"}}概览</a>
         <a href="{{.Prefix}}/admin/?view=orders" {{if eq .View "orders"}}aria-current="page"{{end}}>{{template "nav-icon" "orders"}}订单</a>
-        <a href="{{.Prefix}}/admin/?view=refunds" {{if or (eq .View "refunds") (eq .View "refund")}}aria-current="page"{{end}}>{{template "nav-icon" "orders"}}售后管理</a>
-        <a href="{{.Prefix}}/admin/?view=payment_logs" {{if eq .View "payment_logs"}}aria-current="page"{{end}}>{{template "nav-icon" "payment_logs"}}支付日志</a>
         <a href="{{.Prefix}}/admin/?view=products" {{if eq .View "products"}}aria-current="page"{{end}}>{{template "nav-icon" "products"}}商品与套餐</a>
         <a href="{{.Prefix}}/admin/?view=subscriptions" {{if eq .View "subscriptions"}}aria-current="page"{{end}}>{{template "nav-icon" "subscriptions"}}订阅</a>
+        <a href="{{.Prefix}}/admin/?view=refunds" {{if or (eq .View "refunds") (eq .View "refund")}}aria-current="page"{{end}}>{{template "nav-icon" "undo-2"}}售后管理</a>
+        <span class="nav-group">交易追踪</span>
+        <a href="{{.Prefix}}/admin/?view=payment_logs" {{if eq .View "payment_logs"}}aria-current="page"{{end}}>{{template "nav-icon" "payment_logs"}}支付日志</a>
         <a href="{{.Prefix}}/admin/?view=deliveries" {{if eq .View "deliveries"}}aria-current="page"{{end}}>{{template "nav-icon" "deliveries"}}同步记录</a>
+        <span class="nav-group">配置</span>
         <a href="{{.Prefix}}/admin/?view=payments" {{if eq .View "payments"}}aria-current="page"{{end}}>{{template "nav-icon" "payments"}}支付设置</a>
         <a href="{{.Prefix}}/admin/?view=api_clients" {{if eq .View "api_clients"}}aria-current="page"{{end}}>{{template "nav-icon" "api_clients"}}接口管理</a>
       </nav>
@@ -83,9 +93,9 @@
 
     <main class="workspace">
       <header class="workspace-bar">
-        <div class="workspace-location"><span>工作台</span><span aria-hidden="true">/</span><strong>{{if eq .View "overview"}}经营概览{{else if eq .View "products"}}商品与套餐{{else if eq .View "orders"}}订单管理{{else if eq .View "subscriptions"}}订阅管理{{else if eq .View "payment_logs"}}支付日志{{else if eq .View "payments"}}支付设置{{else if eq .View "api_clients"}}接口管理{{else if eq .View "deliveries"}}同步记录{{else}}售后管理{{end}}</strong></div>
-        <div class="account"><span class="avatar" aria-hidden="true">A</span><strong>{{.AdminUser}}</strong>
-          <form action="{{.Prefix}}/admin/logout" method="post"><button class="button quiet" type="submit">退出登录</button></form>
+        <div class="workspace-location"><button class="rail-toggle button quiet" type="button" aria-label="收起侧栏" title="收起侧栏" aria-expanded="true" aria-controls="console-nav" hidden>{{template "nav-icon" "panel-left"}}</button><span>工作台</span><span aria-hidden="true">/</span><strong>{{if eq .View "overview"}}经营概览{{else if eq .View "products"}}商品与套餐{{else if eq .View "orders"}}订单管理{{else if eq .View "subscriptions"}}订阅管理{{else if eq .View "payment_logs"}}支付日志{{else if eq .View "payments"}}支付设置{{else if eq .View "api_clients"}}接口管理{{else if eq .View "deliveries"}}同步记录{{else}}售后管理{{end}}</strong></div>
+        <div class="account"><span class="avatar" aria-hidden="true">{{template "nav-icon" "user-round"}}</span><strong>{{.AdminUser}}</strong>
+          <form action="{{.Prefix}}/admin/logout" method="post"><button class="button quiet" type="submit">{{template "nav-icon" "log-out"}}退出登录</button></form>
         </div>
       </header>
 
@@ -93,7 +103,7 @@
       {{if eq .View "payments"}}
 <section class="payment-settings" id="payments">
   <header class="payments-heading">
-    <div><h1>支付设置</h1><p>管理支付渠道、收款环境和回调地址。</p></div>
+    <div><h1>支付设置</h1></div>
     <a class="button" href="{{.Prefix}}/admin/?view=api_clients">网站接口凭据</a>
   </header>
 
@@ -225,7 +235,7 @@
       {{if or (eq .View "orders") (eq .View "refunds")}}
 <section class="panel" id="{{.View}}">
         <div class="panel-heading">
-          <div>{{if eq .View "refunds"}}<h2>售后管理</h2>{{else}}<h2>订单</h2><p>查看购买来源和支付状态，时间均为北京时间（UTC+8）。</p>{{end}}</div>
+          <div>{{if eq .View "refunds"}}<h2>售后管理</h2>{{else}}<h2>订单管理</h2><p>北京时间（UTC+8）</p>{{end}}</div>
 {{template "list-search" .}}
         </div>
         <div class="table-scroll" tabindex="0" aria-label="订单列表">
@@ -319,14 +329,14 @@
           {{end}}
         </div>
         {{else}}
-        <div class="panel-heading"><div><h2>商品与套餐</h2><p>选择商品进入编辑页。</p></div><a class="button primary" href="{{.Return}}&amp;edit=new">＋ 新增商品</a></div>
+        <div class="panel-heading"><div><h2>商品与套餐</h2><p>{{if .Pager}}共 {{.Pager.Total}} 个匹配商品{{end}}</p></div><a class="button primary" href="{{.Return}}&amp;edit=new">{{template "nav-icon" "plus"}}新增商品</a></div>
         {{template "list-search" .}}
         <div class="table-scroll"><table><thead><tr><th>商品</th><th>Slug</th><th>价格</th><th>状态</th><th>中台同步</th><th>操作</th></tr></thead><tbody>
         {{range .Products}}<tr>
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
-          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-product-currency="{{.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}" data-has-subscription="{{.HasSubscription}}">商品链接 ↗</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
+          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-product-currency="{{.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}" data-has-subscription="{{.HasSubscription}}">{{template "nav-icon" "link"}}商品链接</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
         </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}
@@ -336,7 +346,7 @@
 
       {{if eq .View "subscriptions"}}
 <section class="panel" id="subscriptions">
-        <div class="panel-heading"><div><h2>订阅</h2><p>查看下次扣款时间和续费状态。</p></div></div>
+        <div class="panel-heading"><div><h2>订阅管理</h2></div></div>
 {{template "list-search" .}}
 
         <div class="table-scroll" tabindex="0" aria-label="订阅列表">
@@ -355,7 +365,7 @@
 
       {{if eq .View "deliveries"}}
 <section class="panel" id="deliveries">
-        <div class="panel-heading"><div><h2>同步记录</h2><p>查看中台和来源官网的通知回执。</p></div></div>
+        <div class="panel-heading"><div><h2>同步记录</h2></div></div>
 {{template "list-search" .}}
 
         <div class="table-scroll" tabindex="0" aria-label="同步记录">
@@ -372,12 +382,12 @@
 
       {{if eq .View "payment_logs"}}
 <section class="panel" id="payment-logs">
-        <div class="panel-heading"><div><h2>支付日志</h2><p>逐笔查看支付通道付款确认、中台 V3 推送和官网回传回执。</p></div></div>
+        <div class="panel-heading"><div><h2>支付日志</h2><p>支付确认、中台推送和官网回传记录</p></div></div>
 {{template "list-search" .}}
         <div class="table-scroll" tabindex="0" aria-label="逐笔支付日志">
           <table class="payment-log-table"><thead><tr><th>订单</th><th>商品</th><th>用户</th><th>实付</th><th>支付通道确认</th><th>中台 V3 推送/回执</th><th>官网回传/回执</th><th>下单 / 付款时间</th></tr></thead>
           <tbody>{{range .PaymentLogs}}<tr>
-            <td><strong>#{{.ID}}</strong><small>{{if .TestMode}}沙盒{{if .AllowTestEntitlements}} · 请求测试权益{{end}}{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
+            <td><a href="{{$.Prefix}}/admin/?view=orders&amp;q={{.ID}}"><strong>#{{.ID}}</strong></a><small>{{if .TestMode}}沙盒{{if .AllowTestEntitlements}} · 请求测试权益{{end}}{{else}}正式{{end}}{{if .Renewal}} · 续费{{end}}</small>{{template "order-support-action" (orderSupport .ID .Status .Legacy .SubscriptionPurchase .SubscriptionID .StripeRef (or $.Prefix ""))}}</td>
             <td><strong>{{.Name}}</strong><small><code class="product-slug">{{.Slug}}</code></small></td>
             <td>{{if .Email}}{{.Email}}{{else if .Device}}{{.Device}}{{else}}—{{end}}<small>{{if eq .Source "app"}}App{{else if eq .Source "web"}}网站{{else}}{{.Source}}{{end}}</small>{{if .UserID}}<small>用户 ID {{.UserID}}</small>{{end}}</td>
             <td class="nowrap"><strong>{{upper .Currency}} {{money .Amount}}</strong></td>
@@ -394,7 +404,7 @@
   </div>
 
 <dialog class="payment-link-dialog" data-payment-link-dialog aria-labelledby="payment-links-title">
-  <div class="payment-link-top"><div><span class="eyebrow">PAYMENT LINKS</span><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
+  <div class="payment-link-top"><div><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
   <p data-links-product class="settings-help"></p>
   <div class="payment-link-group">
     <h3>单次购买</h3>
@@ -411,7 +421,7 @@
   </div>
   <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>
   <label class="payment-link-copy">当前链接<input data-links-url readonly aria-label="付款链接"></label>
-  <button class="button" type="button" data-links-copy>复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
+  <button class="button primary" type="button" data-links-copy>{{template "nav-icon" "copy"}}复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
   <p class="settings-help">单次付款可选 Stripe 或 YooMoney；自动续订使用 Stripe，且商品需配置有效订阅套餐。</p>
 </dialog>
 
@@ -424,11 +434,11 @@
 {{define "api-clients"}}
 <section class="panel" id="api_clients">
  <div class="panel-heading">
-  <div><h1>接口管理</h1><p>为每个网站生成独立的支付接口凭据。</p></div>
-  <a class="button primary" href="{{.Prefix}}/admin/?view=api_clients#client-form">新建客户端</a>
+  <div><h1>接口管理</h1></div>
+  <a class="button primary" href="{{.Prefix}}/admin/?view=api_clients#client-form">{{template "nav-icon" "plus"}}新建客户端</a>
  </div>
  <div class="panel-body">
-  <p class="settings-help">创建 Stripe 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/stripe</code><br>创建 DukPay 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/dukpay</code><br>查询订单 <code>GET {{.Base}}{{.Prefix}}/api/v1/payments/{id}</code></p>
+  <details class="endpoint-list"><summary>支付接口地址</summary><p class="settings-help">创建 Stripe 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/stripe</code><br>创建 DukPay 付款 <code>POST {{.Base}}{{.Prefix}}/api/v1/payments/dukpay</code><br>查询订单 <code>GET {{.Base}}{{.Prefix}}/api/v1/payments/{id}</code></p></details>
   {{with .SavedClient}}
   <p class="settings-success" role="status">已保存 {{.Name}}。 <a href="{{$.Prefix}}/admin/payment-client/token?id={{.ID}}" data-api-credentials>查看并复制凭据</a></p>
   {{end}}
@@ -478,7 +488,7 @@
   <input name="view" type="hidden" value="{{.View}}">
   <input aria-label="搜索列表" name="q" value="{{.Query}}" placeholder="{{if eq .View "refunds"}}完整邮箱、设备 ID 或订单号{{else if eq .View "orders"}}订单号、邮箱、商品或设备 ID{{else if eq .View "products"}}商品名称或 Slug{{else if eq .View "subscriptions"}}订阅号、首期订单号或状态{{else if eq .View "deliveries"}}订单号、状态或目标{{else if eq .View "payment_logs"}}订单号、邮箱、用户 ID、设备或商品{{else}}官网域名{{end}}">
   <label>每页<select name="size" aria-label="每页条数"><option value="10" {{if eq .PageSize 10}}selected{{end}}>10 条</option><option value="20" {{if eq .PageSize 20}}selected{{end}}>20 条</option><option value="50" {{if eq .PageSize 50}}selected{{end}}>50 条</option></select></label>
-  <button class="button" type="submit">查询</button>
+  <button class="button primary" type="submit">{{template "nav-icon" "search"}}查询</button>
   {{if .Query}}<a class="button quiet" href="{{.Prefix}}/admin/?view={{.View}}&amp;size={{.PageSize}}">清除</a>{{end}}
 </form>
 {{end}}

@@ -1,11 +1,11 @@
 .payment-settings { --ps-line: #dce6ee; --ps-muted: #52677d; --ps-blue: #245990; --ps-ink: #152b42; display: grid; gap: 24px; color: var(--ps-ink); }
 .payments-heading, .payments-group > header, .payments-card-header { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
 .payments-heading { padding: 4px 0; }
-.payments-heading h1 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.04em; }
+.payments-heading h1 { font-size: 24px; letter-spacing: 0; }
 .payments-heading p, .payments-group > header p { margin-top: 4px; color: var(--ps-muted); font-size: 13px; }
 .payments-heading > .button { flex: 0 0 auto; }
-.payments-environment { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 280px); align-items: center; gap: 28px; padding: 24px; border: 1px solid #d1e1f1; border-radius: 16px; background: linear-gradient(115deg, #f1f7ff, #fbfdff); }
-.payments-environment h2, .payments-group h2 { font-size: 19px; letter-spacing: -.025em; }
+.payments-environment { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 280px); align-items: center; gap: 28px; padding: 24px; border: 1px solid #d1e1f1; border-radius: 8px; background: #fff; }
+.payments-environment h2, .payments-group h2 { font-size: 19px; letter-spacing: 0; }
 .payments-environment-main > p { margin-top: 7px; font-size: 13px; line-height: 1.65; color: var(--ps-muted); }
 .payments-mode-list { display: flex; gap: 9px; flex-wrap: wrap; margin: 16px 0 0; }
 .payments-mode-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; background: #fff; border: 1px solid #dce7f2; border-radius: 8px; }
@@ -25,7 +25,7 @@
 .payments-group > header { justify-content: flex-start; align-items: baseline; margin: 0 0 12px; }
 .payments-group > header p { margin-top: 0; }
 .payments-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.payments-card { min-width: 0; scroll-margin-top: 16px; padding: 20px; border: 1px solid var(--ps-line); border-radius: 14px; background: #fff; }
+.payments-card { min-width: 0; scroll-margin-top: 16px; padding: 20px; border: 1px solid var(--ps-line); border-radius: 8px; background: #fff; }
 .payments-card:target { border-color: #86a9d2; }
 .payments-card-header { margin-bottom: 15px; padding-bottom: 12px; border-bottom: 1px solid #eaf0f6; }
 .payments-card-header h3 { font-size: 16px; }
@@ -52,14 +52,14 @@
 .payments-actions label.payments-check { display: inline-flex; gap: 6px; align-items: center; }
 .payments-check input { width: 16px; height: 16px; accent-color: #1d6199; }
 .payments-note { margin-bottom: 12px; font-size: 12px; line-height: 1.65; color: var(--ps-muted); }
-.payment-settings .button.primary { background: #245a93; border-color: #245a93; color: #fff; }
-.payment-settings .button.primary:hover { background: #1d4773; border-color: #1d4773; }
+.payment-settings .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.payment-settings .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .payments-copy-feedback { position: fixed; z-index: 30; right: 16px; bottom: 16px; padding: 8px 13px; border-radius: 8px; background: #183551; color: #fff; font-size: 13px; }
 .payments-copy-feedback:empty { display: none; }
 @media (max-width: 1000px) {
   .payments-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 600px) {
+@media (max-width: 840px) {
   .payment-settings { gap: 18px; }
   .payments-heading { align-items: flex-start; }
   .payments-heading .button { padding-inline: 8px; }
@@ -67,4 +67,22 @@
   .payments-card { padding: 15px; }
   .payments-fields { grid-template-columns: minmax(0, 1fr); }
   .payments-actions { justify-content: flex-start; }
+}
+.payment-settings { grid-template-columns:minmax(0,1fr); gap:20px; }
+.payments-nav { gap:10px; }
+.payments-nav a { color:#2059d7; background:#eaf1ff; }
+.payments-nav a:hover { background:#dbe8ff; }
+.payments-group h2 { font-size:17px; }
+.payments-card { box-shadow:var(--shadow); }
+.payments-card-header h3 { margin:0; display:flex; align-items:center; gap:9px; }
+.payments-card-header h3[id^="stripe-title-"]::before,
+.payments-card-header h3[id^="dukpay-title-"]::before { content:""; width:4px; height:16px; background:#eaa233; border-radius:2px; }
+.payments-card-header h3[id$="-live"]::before { background:#07966c; }
+.payments-card,.payments-group,.payments-copy,.payments-fields,.payments-environment-main { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:540px) {
+  .payments-heading { align-items:center; flex-wrap:wrap; }
+  .payments-heading h1 { font-size:20px; }
+  .payments-nav { gap:4px; }
+  .payments-nav a { padding-inline:9px; }
+  .payments-switch { grid-template-columns:minmax(0,1fr) auto; }
 }
