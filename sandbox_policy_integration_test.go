@@ -137,6 +137,8 @@ func TestSandboxPolicyDatabaseLifecycle(t *testing.T) {
 	if _, err = a.sendSubscriptionStatus(ctx, renewal.SubscriptionID, 1); err != nil {
 		t.Fatal(err)
 	}
+	// The isolated transport above only uses fake provider responses.
+	t.Setenv("GOPAY_LIVE", "1")
 	// Formal checkout must ignore the enabled global test policy.
 	setPolicy("1")
 	if _, err = db.Exec("UPDATE payment_settings SET mode='live'"); err != nil {
@@ -200,7 +202,7 @@ func TestSandboxPolicyDatabaseLifecycle(t *testing.T) {
 		t.Fatal("multiple subscriptions must not silently select or cancel one", err)
 	}
 	// Check the changed admin order scans and templates against real PostgreSQL.
-	for _, view := range []string{"orders", "payment_logs", "payments"} {
+	for _, view := range []string{"orders", "payment_logs", "payments", "products"} {
 		w := httptest.NewRecorder()
 		a.dashboard(w, httptest.NewRequest("GET", "/admin/?view="+view, nil))
 		if w.Code != 200 || w.Body.Len() == 0 {

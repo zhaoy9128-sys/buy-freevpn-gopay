@@ -284,13 +284,13 @@ func (a *app) cancelSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
-	if err != nil || id < 1 || !a.ready() {
+	if err != nil || id < 1 {
 		http.Error(w, "Subscription unavailable for cancellation", 400)
 		return
 	}
 	_, err = a.cancelSubscriptionForOwner(r.Context(), id, "admin")
 	if err != nil {
-		http.Error(w, "Stripe did not update the subscription", http.StatusBadGateway)
+		http.Error(w, "The payment provider did not update the subscription", http.StatusBadGateway)
 		return
 	}
 	http.Redirect(w, r, a.adminReturn(r, "subscriptions"), http.StatusSeeOther)

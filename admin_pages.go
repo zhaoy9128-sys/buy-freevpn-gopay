@@ -242,6 +242,34 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "暂时无法读取列表。", 503)
 		return
 	}
+	if len(products) > 0 {
+		byID := map[int64]*product{}
+		ids := make([]int64, 0, len(products))
+		for i := range products {
+			id := products[i].ID
+			byID[id] = &products[i]
+			ids = append(ids, id)
+		}
+		plans, e := a.db.QueryContext(ctx, "SELECT product_id,scheme,period,interval_count,amount,first_discount_percent FROM plans WHERE active AND product_id=ANY($1) ORDER BY amount,scheme", ids)
+		if e != nil {
+			http.Error(w, "Unable to load billing cycles", 503)
+			return
+		}
+		defer plans.Close()
+		for plans.Next() {
+			var id int64
+			pl := plan{Active: true}
+			if plans.Scan(&id, &pl.Scheme, &pl.Period, &pl.Interval, &pl.Amount, &pl.FirstDiscount) != nil {
+				http.Error(w, "Unable to load billing cycle", 503)
+				return
+			}
+			byID[id].Plans = append(byID[id].Plans, pl)
+		}
+		if plans.Err() != nil {
+			http.Error(w, "Unable to load billing cycles", 503)
+			return
+		}
+	}
 	data["Products"], data["Orders"], data["Subscriptions"], data["Deliveries"], data["PaymentLogs"] = products, orders, subs, deliveries, paymentLogs
 	a.page(w, "admin", data)
 }

@@ -38,7 +38,7 @@ func (a *app) resolveCancellationBatch(ctx context.Context, req subscriptionCanc
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT s.id FROM subscriptions s JOIN orders initial ON initial.id=s.initial_order_id
-		WHERE $1<>'' AND NOT s.legacy AND initial.test_mode=$5 AND s.stripe_id IS NOT NULL
+		WHERE $1<>'' AND NOT s.legacy AND initial.test_mode=$5 AND (s.stripe_id IS NOT NULL OR (initial.payment_method='dukpay' AND initial.api_client_id IS NULL))
 		AND s.status IN ('active','trialing','past_due','unpaid','paused')`+subscriptionBuyerMatch+`
 		ORDER BY s.id`, req.RequestID, req.User.UserID, req.User.Email, req.User.DeviceID, test)
 	if err != nil {
@@ -106,7 +106,7 @@ func (a *app) cancelAllSubscriptions(w http.ResponseWriter, r *http.Request, req
 				item := batchCancellationItem{SubscriptionID: ids[i]}
 				result, err := a.cancelSubscriptionForOwner(r.Context(), ids[i], req.RequestID)
 				if err != nil {
-					item.Error = "Stripe cancellation could not be confirmed; retry with the same request_id"
+					item.Error = "Cancellation could not be confirmed; retry with the same request_id"
 					log.Printf("batch cancellation subscription %d request %s: %v", ids[i], req.RequestID, err)
 				} else {
 					item.Processed, item.Duplicate = true, result.AlreadyRequested

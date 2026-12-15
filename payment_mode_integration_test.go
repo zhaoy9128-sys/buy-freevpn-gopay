@@ -79,10 +79,28 @@ func testPaymentAPIEnvironmentSwitch(t *testing.T, a *app) {
 		}
 		return placed
 	}
+	checkDirectMode := func() {
+		for _, prefix := range []string{"", "/go-pay"} {
+			site := *a
+			site.prefix = prefix
+			w := httptest.NewRecorder()
+			site.withStripe("checkout", func(s *app, w http.ResponseWriter, r *http.Request) {
+				if s.isSandbox() != (prefix != "") || !strings.Contains(s.stripeKey, "_"+modeForTest(prefix != "")+"_") {
+					t.Fatal("wrong direct credentials", prefix)
+				}
+				w.WriteHeader(204)
+			})(w, httptest.NewRequest("GET", prefix+"/checkout/?amount=4.99&currency=USD", nil))
+			if w.Code != 204 {
+				t.Fatal(w.Code)
+			}
+		}
+	}
+	checkDirectMode()
 	first := reserve(body, true)
 	if code := save(url.Values{"action": {"switch"}, "mode": {"live"}}); code != http.StatusSeeOther {
 		t.Fatalf("switch to formal mode: %d", code)
 	}
+	checkDirectMode()
 	retried := reserve(body, false)
 	if first.ID != retried.ID || !retried.TestMode {
 		t.Fatal("a sandbox retry created a formal order")

@@ -5,9 +5,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>支付管理 · Buy VPN</title>
-  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v12.css">
+  <link rel="stylesheet" href="{{.Prefix}}/assets/console-v13.css">
   {{if eq .View "payments"}}<link rel="stylesheet" href="{{.Prefix}}/assets/payment-settings-v2.css">{{end}}
-  <script defer src="{{.Prefix}}/assets/console-v15.js"></script>
+  <script defer src="{{.Prefix}}/assets/console-v16.js"></script>
 <link rel="stylesheet" href="{{.Prefix}}/assets/controls-v1.css"><script defer src="{{.Prefix}}/assets/controls-v1.js"></script></head>
 {{end}}
 
@@ -112,7 +112,7 @@
   <section class="payments-environment" aria-labelledby="environment-heading">
     <div class="payments-environment-main">
       <h2 id="environment-heading">收款环境</h2>
-      <p>切换后，Stripe 和 DukPay 的新订单使用所选环境。已有订单继续使用原环境，<code>/go-pay/</code> 固定走沙盒。</p>
+      <p>切换后，新生成的商品链接默认使用所选环境。直达链接按路径固定，<code>/go-pay/checkout/</code> 走沙盒，<code>/checkout/</code> 走正式收款。已有订单沿用原环境。</p>
       <dl class="payments-mode-list">
         <div><dt>商品付款</dt><dd class="payments-status {{if eq .PaymentMode "live"}}status-live{{else}}status-test{{end}}">{{if eq .PaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</dd></div>
         <div><dt>对外 API</dt><dd class="payments-status {{if eq .APIPaymentMode "live"}}status-live{{else}}status-test{{end}}">{{if eq .APIPaymentMode "live"}}正式收款{{else}}沙盒测试{{end}}</dd></div>
@@ -305,7 +305,7 @@
             <button class="button primary" type="submit">保存商品</button>
           </form>
           {{if $p.ID}}
-            {{if $p.Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-name="{{$p.Name}}" data-product-slug="{{$p.Slug}}" data-product-currency="{{$p.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{$p.OneTime}}" data-has-subscription="{{$p.HasSubscription}}">商品付款链接 ↗</button></p>{{end}}
+            {{if $p.Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-options="{{linkOptions $p}}" data-product-name="{{$p.Name}}" data-product-slug="{{$p.Slug}}" data-product-currency="{{$p.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{$p.OneTime}}" data-has-subscription="{{$p.HasSubscription}}">商品付款链接 ↗</button></p>{{end}}
             <h3>订阅套餐</h3>
             {{range $p.Plans}}
             <form class="field-grid plan-form" action="{{$.Prefix}}/admin/plan" method="post">
@@ -317,7 +317,7 @@
               <label>价格（最小货币单位）<input name="amount" type="number" min="1" value="{{.Amount}}" required></label>
               <label>订阅首期优惠（%）<input name="first_discount_percent" type="number" min="0" max="99" value="{{.FirstDiscount}}" required><small>0 不优惠；30 表示首期减 30%，后续按原价续费。</small></label><label class="checkbox"><input name="active" value="1" type="checkbox" {{if .Active}}checked{{end}}> 启用</label><button class="button" type="submit">保存套餐</button>
             </form>
-            {{if and $p.Active .Active}}<p class="link-row"><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=web&amp;subscribe=1&amp;scheme_id={{.Scheme}}">官网订阅 ↗</a><a href="{{$.Prefix}}/checkout/?product={{$p.Slug}}&amp;source=app&amp;subscribe=1&amp;scheme_id={{.Scheme}}">App 订阅 ↗</a></p>{{end}}
+            {{if and $p.Active .Active}}<p class="link-row"><button type="button" class="button" data-product-links data-product-options="{{linkOptions $p}}" data-product-name="{{$p.Name}}" data-scheme="{{.Scheme}}">复制此套餐订阅链接</button></p>{{end}}
             {{end}}
             <details class="add-product"><summary>＋ 新增套餐</summary>
             <form class="field-grid" action="{{.Prefix}}/admin/plan" method="post">
@@ -336,7 +336,7 @@
           <td><div class="product-cell">{{if .Image}}<img src="{{.Image}}" alt="" width="36" height="36" loading="lazy">{{end}}<strong>{{.Name}}</strong></div></td>
           <td><code class="product-slug">{{.Slug}}</code></td><td class="nowrap">{{upper .Currency}} {{money .Amount}}</td><td>{{if .Active}}<span class="pill green">在售</span>{{else}}<span class="pill gray">已下架</span>{{end}}</td>
           <td><span class="pill {{catalogTone .SyncStatus}}">{{catalogLabel .SyncStatus}}</span><small>版本 {{.SyncVersion}} · 尝试 {{.SyncAttempts}} 次</small><small>上次成功 {{adminTime .SyncAt}}</small>{{if .SyncResult}}<small class="catalog-result">{{.SyncResult}}</small>{{end}}{{if eq .SyncStatus "failed"}}<form action="{{$.Prefix}}/admin/catalog/retry" method="post">{{template "return-fields" $}}<input type="hidden" name="id" value="{{.ID}}"><button class="button quiet" type="submit">重试同步</button></form>{{end}}</td>
-          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-product-currency="{{.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}" data-has-subscription="{{.HasSubscription}}">{{template "nav-icon" "link"}}商品链接</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
+          <td><div class="row-actions">{{if .Active}}<button type="button" class="button" data-product-links data-product-options="{{linkOptions .}}" data-product-name="{{.Name}}" data-product-slug="{{.Slug}}" data-product-currency="{{.Currency}}" data-checkout-base="{{$.Prefix}}/checkout/" data-one-time="{{.OneTime}}" data-has-subscription="{{.HasSubscription}}">{{template "nav-icon" "link"}}商品链接</button>{{else}}<span class="button disabled" aria-disabled="true">商品链接</span>{{end}}<a class="button" href="{{$.Return}}&amp;edit={{.ID}}">编辑</a></div></td>
         </tr>{{else}}<tr><td class="empty" colspan="6">没有匹配的商品。</td></tr>{{end}}
         </tbody></table></div>
         {{template "pagination" .}}
@@ -406,23 +406,20 @@
 <dialog class="payment-link-dialog" data-payment-link-dialog aria-labelledby="payment-links-title">
   <div class="payment-link-top"><div><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
   <p data-links-product class="settings-help"></p>
-  <div class="payment-link-group">
-    <h3>单次购买</h3>
+  <label class="payment-link-source">链接环境<select data-links-environment><option value="test" {{if .Sandbox}}selected{{end}}>沙盒测试 · /go-pay/checkout/</option><option value="live" {{if not .Sandbox}}selected{{end}}>正式收款 · /checkout/</option></select></label>
+  <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站 · 邮箱</option><option value="app">App · 设备 ID</option></select></label>
+  <label class="payment-link-source"><span data-buyer-label>用户邮箱</span><input data-buyer autocomplete="off" placeholder="留空复制中台模板"></label>
+  <div class="payment-link-group" data-links-list aria-label="单次购买与订阅链接"></div>
+  <template data-links-template>
     <div class="payment-link-options">
-      <a class="payment-link-option" data-link-stripe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 单次购买 ↗</strong><span>银行卡、支付宝、微信等已开通方式</span></a>
-      <a class="payment-link-option" data-link-yoomoney target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney · 单次购买 ↗</strong><span>以卢布收款</span></a>
+      <button type="button" class="payment-link-option" data-link-stripe><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe</strong><span data-rate></span></button>
+      <button type="button" class="payment-link-option" data-link-yoomoney><strong class="payment-link-method"><img class="payment-link-mark" src="{{.Prefix}}/assets/dukpay-logos/yoomoney.png" alt="">YooMoney</strong><span data-rate></span></button>
     </div>
-  </div>
-  <div class="payment-link-group">
-    <h3>订阅链接</h3>
-    <div class="payment-link-options">
-      <a class="payment-link-option" data-link-subscribe target="_blank" rel="noopener noreferrer"><strong class="payment-link-method"><span class="payment-link-mark payment-link-stripe" aria-hidden="true">S</span>Stripe · 自动续订 ↗</strong><span>按商品配置的周期自动续费</span></a>
-    </div>
-  </div>
-  <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站（填写邮箱）</option><option value="app">App（链接后补 device_id）</option></select></label>
+  </template>
   <label class="payment-link-copy">当前链接<input data-links-url readonly aria-label="付款链接"></label>
-  <button class="button primary" type="button" data-links-copy>{{template "nav-icon" "copy"}}复制链接</button><p class="settings-help" data-links-status role="status">点击付款方式打开链接；悬停或聚焦可选择复制的链接。</p>
-  <p class="settings-help">单次付款可选 Stripe 或 YooMoney；自动续订使用 Stripe，且商品需配置有效订阅套餐。</p>
+  <div class="row-actions"><button class="button primary" type="button" data-links-copy>{{template "nav-icon" "copy"}}复制链接</button><a class="button" data-links-open target="_blank" rel="noopener noreferrer" hidden>打开收银台 ↗</a></div>
+  <p class="settings-help" data-links-status role="status"></p>
+  <p class="settings-help">填入真实用户信息后可直接打开收银台。YooMoney 按下单汇率折算卢布，订阅每期同价。Stripe 按套餐设置应用首期优惠。</p>
 </dialog>
 
 </body>

@@ -200,9 +200,11 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v13.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v14.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v15.js", asset("application/javascript; charset=UTF-8", consoleJS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v16.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v12.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v11.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v12.css", asset("text/css; charset=UTF-8", consoleCSS))
+	mux.HandleFunc("GET "+a.prefix+"/assets/console-v13.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v10.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v9.css", asset("text/css; charset=UTF-8", consoleCSS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v5.js", asset("application/javascript; charset=UTF-8", consoleJS))
@@ -212,7 +214,7 @@ func main() {
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v7.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/assets/console-v6.js", asset("application/javascript; charset=UTF-8", consoleJS))
 	mux.HandleFunc("GET "+a.prefix+"/{$}", a.adminHome)
-	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("active", (*app).checkout))
+	mux.HandleFunc("GET "+a.prefix+"/checkout/{$}", a.withStripe("checkout", (*app).checkout))
 	mux.HandleFunc("GET "+a.prefix+"/checkout/order-received/{id}/{$}", a.legacyReceipt)
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments", a.paymentAPIAuth(a.withStripe("api", (*app).createPaymentAPI)))
 	mux.HandleFunc("POST "+a.prefix+"/api/v1/payments/stripe", a.paymentAPIAuth(a.withStripe("api", createPaymentAPIForProvider("stripe"))))
@@ -275,7 +277,12 @@ func main() {
 
 func newTemplates() *template.Template {
 	pages := template.Must(template.New("ui").Funcs(template.FuncMap{
-		"adminTime":             adminTime,
+		"adminTime": adminTime,
+		"linkOptions": func(p product) string {
+			links := makeCatalogPayload("", "", catalogSyncSnapshot{Product: p}).Product
+			raw, _ := json.Marshal(links)
+			return string(raw)
+		},
 		"adminMoney":            adminMoney,
 		"checkoutBrand":         checkoutBrand,
 		"isShadowGo":            isShadowGo,
@@ -503,6 +510,10 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		http.Error(w, "Invalid purchase type", 400)
+		return
+	}
+	if q.Has("amount") || q.Has("currency") {
+		a.directCheckout(w, r, p, source, device)
 		return
 	}
 	method := q.Get("payment_method")

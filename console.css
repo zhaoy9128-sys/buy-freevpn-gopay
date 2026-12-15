@@ -431,3 +431,11 @@ body .custom-select-option:is(:hover,.is-active,[aria-selected=true]) { backgrou
   .list-toolbar label { gap:4px; }
   .list-toolbar .button { padding-inline:7px; }
 }
+
+.payment-link-dialog [data-links-list] h3{margin:18px 0 9px;font-size:14px}
+.payment-link-dialog [data-links-list] button{font:inherit;cursor:pointer;text-align:left;background:white;color:var(--ink)}
+.payment-link-dialog [data-links-list] button.selected{background:#eff6ff;border-color:#3671df;box-shadow:0 0 0 1px #3671df}
+.payment-link-dialog [data-links-open][hidden]{display:none}
+.payment-link-dialog .row-actions{display:flex;gap:10px;flex-wrap:wrap}
+.payment-link-dialog .row-actions .button.primary{flex:1;width:auto}
+.payment-link-dialog input[data-buyer]{width:100%;min-width:0}

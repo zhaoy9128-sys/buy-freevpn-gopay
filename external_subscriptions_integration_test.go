@@ -18,6 +18,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	oldClient := a.hc
 	defer func() { a.hc = oldClient }()
 	creates := 0
+	catalogTest := false
 	reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
 	a.hc = &http.Client{Transport: refundTestTransport(func(r *http.Request) (*http.Response, error) {
 		h := make(http.Header)
@@ -26,6 +27,13 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/checkout/sessions"):
 				_ = r.ParseForm()
+				if catalogTest {
+					if r.PostForm.Get("mode") != "payment" && (r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month") {
+						t.Fatal(r.PostForm)
+					}
+					raw = []byte(`{"id":"cs_test_catalog_` + r.PostForm.Get("mode") + `","url":"https://checkout.stripe.com/c/pay/` + r.PostForm.Get("mode") + `"}`)
+					break
+				}
 				if r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month" || r.PostForm.Get("line_items[0][price_data][recurring][interval_count]") != "3" {
 					t.Fatal("Stripe Checkout did not use the quarterly interval")
 				}
@@ -55,6 +63,15 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 			}
 			var response string
 			switch api {
+			case "orderCreateV2":
+				if !catalogTest || !strings.Contains(string(plain), `"paymentMethod":"YOOMONEY"`) {
+					t.Fatal(string(plain))
+				}
+				var data struct{ BusinessNo string }
+				if json.Unmarshal(plain, &data) != nil {
+					t.Fatal("bad payload")
+				}
+				response = `{"orderNo":"web-pay","businessNo":"` + data.BusinessNo + `","currency":"RUB","orderAmount":"100.00","status":"init","channelAttrs":{"checkoutUrl":"https://pay.dukpay.test/pay"}}`
 			case "accountCreate":
 				creates++
 				if !strings.Contains(string(plain), `"authorizationMode":"NONE"`) || !strings.Contains(string(plain), `"paymentMethod":"YOOMONEY"`) {
@@ -71,6 +88,9 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				raw = []byte(`{"code":"0"}`)
 			default:
 				t.Fatal("unexpected DukPay test request", api)
+			}
+			if catalogTest {
+				response = strings.ReplaceAll(response, "duk-sandbox-", "duk-catalog-")
 			}
 			if raw == nil {
 				_, encrypted, e := a.dukPayEncrypt(reverse, key, api, []byte(response))
@@ -155,5 +175,50 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 		if w := cancel("api-test-a"); w.Code != 200 || !strings.Contains(w.Body.String(), `"auto_renew":false`) {
 			t.Fatal("period-end cancellation failed", w.Code, w.Body.String())
 		}
+	}
+	catalogTest = true
+	if _, err := a.db.Exec(`INSERT INTO products(slug,name,currency,amount,one_time,active) VALUES('direct-test','Direct test','rub',10000,true,true);
+        INSERT INTO plans(product_id,scheme,period,interval_count,amount,active,product_code) SELECT id,'month_1','month',1,10000,true,'direct-sku' FROM products WHERE slug='direct-test'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ method, mode, link string }{
+		{"stripe", "", "https://checkout.stripe.com/c/pay/payment"}, {"stripe", "&subscribe=1&scheme_id=month_1", "https://checkout.stripe.com/c/pay/subscription"},
+		{"yoomoney", "", "https://pay.dukpay.test/pay"}, {"yoomoney", "&subscribe=1&scheme_id=month_1", "https://pay.dukpay.test/subscribe"},
+	} {
+		r := httptest.NewRequest("GET", "/checkout/?source=web&product=direct-test&userid=42&email="+tc.method+"%40example.com&amount=100.00&currency=RUB&payment_method="+tc.method+tc.mode, nil)
+		r.RemoteAddr = "77.88.8.8:5555"
+		w := httptest.NewRecorder()
+		a.checkout(w, r)
+		if w.Code != 303 || w.Header().Get("Location") != tc.link {
+			t.Fatal(tc, w.Code, w.Body.String(), w.Header().Get("Location"))
+		}
+		if tc.method == "yoomoney" && tc.mode != "" {
+			r.AddCookie(w.Result().Cookies()[0])
+			retry := httptest.NewRecorder()
+			a.checkout(retry, r)
+			if retry.Code != 303 || retry.Header().Get("Location") != tc.link {
+				t.Fatal("retry", retry.Code, retry.Body.String())
+			}
+		}
+	}
+	charge.AccountID, charge.SubscriptionID = "duk-catalog-account", "duk-catalog-subscription"
+	for _, term := range []string{"1", "2", "2"} {
+		charge.OrderNo = "web-term-" + term
+		charge.Term = json.Number(term)
+		if err := a.applyDukPaySubscriptionCharge(ctx, charge, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	var subID int64
+	if err := a.db.QueryRow(`SELECT count(*),coalesce(max(o.subscription_id),0) FROM orders o JOIN deliveries d ON d.order_id=o.id WHERE o.product_slug='direct-test' AND o.user_id='42' AND o.scheme='month_1' AND o.catalog_product_code='direct-sku' AND o.payment_method='dukpay' AND o.status='completed' AND d.destination='middleware'`).Scan(&count, &subID); err != nil || count != 2 || subID == 0 {
+		t.Fatal(count, subID, err)
+	}
+	result, err := a.cancelSubscriptionForOwner(ctx, subID, "catalog-cancel")
+	if err != nil || !result.CancelAtPeriodEnd || result.EffectiveAt == "" {
+		t.Fatal(result, err)
+	}
+	if err = a.db.QueryRow("SELECT count(*) FROM subscription_syncs WHERE subscription_id=$1", subID).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
 	}
 }

@@ -44,7 +44,7 @@
 | 支付站 → 中台 | `POST /api/v3/application/woocommerce/order/paid` | 首次付款和每期订阅续费通知 | 已有，沿用 |
 | 中台 → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 已登录用户请求取消自己的订阅 | 支付站新增 |
 | App → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 用户登录凭证核验后关闭自动续费 | App 直接调用 |
-| 支付站 → 中台 | `POST /api/v3/application/woocommerce/subscription/status` | Stripe 确认取消或订阅状态变化后通知 | 中台需要新增 |
+| 支付站 → 中台 | `POST /api/v3/application/woocommerce/subscription/status` | 渠道确认取消或订阅状态变化后通知 | 中台需要新增 |
 | 支付站 → 中台 | `POST /api/v1/passport/auth/register` | App 设备账号注册 | 已有，正式环境 App 付款后异步调用 |
 | 支付站 → 外部官网 | 每个白名单官网配置的 HTTPS 回调地址 | 网站付款后回传用户和订单 | 独立于中台接口，按官网配置调用 |
 | Stripe → 支付站 | `POST /stripe/webhook` | Stripe 确认付款、续费和订阅状态 | 支付站接收，不能由浏览器回跳代替 |
@@ -98,8 +98,16 @@ POST /api/v3/application/woocommerce/product/sync
       "amount_minor": 299
     },
     "payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0",
-      "one_time_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0"
+      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
+      "one_time_yoomoney_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney"
+    },
+    "test_payment_links": {
+      "one_time_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
+      "one_time_yoomoney_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney"
     },
     "plans": [
       {
@@ -111,8 +119,16 @@ POST /api/v3/application/woocommerce/product/sync
         "first_discount_percent": 30,
         "active": true,
         "payment_links": {
-          "web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1",
-          "app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1"
+          "web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney",
+          "yoomoney_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney"
+        },
+        "test_payment_links": {
+          "web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney",
+          "yoomoney_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney"
         }
       }
     ],
@@ -121,17 +137,20 @@ POST /api/v3/application/woocommerce/product/sync
 }
 ```
 
-`amount_minor` 是续费原价。`first_payment_amount_minor` 是首期折扣后的金额。无首期折扣时两者相同。`plans` 会包含启用和停用的套餐，按 `scheme_id` 更新。没有套餐时传空数组。
+### 直达收银台
 
-### 购买链接参数
+中台按商品 slug 和套餐 scheme_id 保存两个环境的完整模板。正式读取 payment_links，沙盒读取 test_payment_links。两组字段结构相同。按 catalog_version 更新，停用商品、套餐或空链接隐藏。后台切换环境会改变默认复制的链接，已发出的直达链接由路径决定环境。正式路径 /checkout/，沙盒路径 /go-pay/checkout/。原有不含价格的商品链接继续显示旧结账页。这次调整仅涉及商品直达链接。
 
-- 网站单次付款使用 `source=web&email={email}`，可附加 `userid={userid}`。
-- App 单次付款使用 `source=app&device_id={device_id}`。
-- 中台商品同步的单次付款链接模板带 `subscribe=0`。用户直接访问结账页时也可以省略 `subscribe`，默认单次付款。
-- 订阅链接追加 `subscribe=1`。只有一个启用周期时自动选中，多个周期可追加 `scheme_id={scheme_id}` 预选。
-- 网站如需付款后回到来源官网，运行时附加 `return_origin={官网Origin}`。该 Origin 必须先在支付站配置白名单。
+| 位置 | Stripe 网站 / App | YooMoney 网站 / App |
+| --- | --- | --- |
+| product | one_time_web / one_time_app | one_time_yoomoney_web / one_time_yoomoney_app |
+| product.plans[] | web / app | yoomoney_web / yoomoney_app |
 
-链接里的占位符由中台或调用官网在运行时替换。不要把 `{email}`、`{userid}`、`{device_id}` 原样当成真实用户参数提交。
+将网站模板中的 {email}、{userid} 或 App 模板中的 {device_id} 换成当前登录用户信息，分别对值进行 URL 编码，无 userid 删除整个参数。用户确认后用浏览器 GET 打开完整链接，允许 HTTP 303 跳转。禁止服务端预取。支付站按后台价格校验 amount 和 currency。单买用商品原价，订阅用每期原价，amount_minor 除以 100 后保留两位。多周期订阅必须携带同步的 scheme_id。不要用商品代码猜测周期。
+
+Stripe 按 first_payment_amount_minor 收首期，后续按 amount_minor 续费。YooMoney 按下单汇率换算成 RUB，固定周期等额扣款。首期有折扣的套餐，YooMoney 模板带 fixed_price=1，展示每期同价，不套用 Stripe 首期优惠。须在用户打开收银台前展示渠道、价格、周期和自动续费说明。
+
+回调沿用 V3。付款渠道为 stripe 或 dukpay，后者对应 YooMoney。保存实际币种及金额。按站点、test_mode 和 order_id 去重，按 subscription_id 关联各期，按 items 中的 product_slug 和 scheme_id 匹配套餐。只根据已鉴权的订单成功通知发放权益。取消时保留本期权益到 effective_at。沙盒严禁发放正式权益。
 
 ### 成功响应
 
@@ -157,7 +176,7 @@ POST /api/v3/application/woocommerce/product/sync
 POST /api/v3/application/woocommerce/order/paid
 ```
 
-Stripe webhook 确认付款后，支付站异步调用该接口。单次付款、订阅首期和每期续费共用此接口。支付站不会等待中台处理完才向用户显示付款成功页。
+渠道确认扣款后，支付站异步调用该接口。单次付款、订阅首期和每期续费共用此接口。支付站不会等待中台处理完才向用户显示付款成功页。
 
 示例字段如下，未使用的订阅字段按实际订单发送。
 
@@ -247,7 +266,7 @@ Stripe webhook 确认付款后，支付站异步调用该接口。单次付款�
 
 ## 4. 用户取消订阅
 
-用户在已登录的 App 账户页面点击“取消订阅”后，App 可以直接请求支付站，携带当前用户的登录凭证。支付站通过中台现有的 `/api/v3/user/profile` 验证用户身份和请求中的邮箱或设备 ID，然后在 Stripe 设置期末取消。客户端使用用户登录凭证，服务端 `X-App-Token` 留在中台。
+用户在已登录的 App 账户页面点击“取消订阅”后，App 可以直接请求支付站，携带当前用户的登录凭证。支付站通过中台现有的 `/api/v3/user/profile` 验证用户身份和请求中的邮箱或设备 ID，然后按原渠道关闭续费。客户端使用用户登录凭证，服务端 `X-App-Token` 留在中台。
 
 ### App 直接请求支付站
 
@@ -288,7 +307,7 @@ Content-Type: application/json
 }
 ```
 
-`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。传入订阅 ID 时，`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求 Stripe。
+`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。传入订阅 ID 时，`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求相应渠道。
 
 也可以省略 `subscription_id`，并在 `user` 中传入付款邮箱 `email` 或设备 ID `device_id`。支付站取消当前支付环境匹配的全部有效订阅的后续自动扣款，本期权益保留。相同 `request_id` 的重试继续操作最初选中的目标集合。传入订阅 ID 时仅取消指定一笔。
 
@@ -313,13 +332,13 @@ App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登�
 }
 ```
 
-重复请求返回 `duplicate: true`。成功后中台可在账户页立即显示“已设为期末取消”和 `effective_at`。支付站还会异步发送 Stripe 确认状态，见下一节。
+重复请求返回 `duplicate: true`。成功后中台可在账户页立即显示“已设为期末取消”和 `effective_at`。支付站还会异步发送渠道确认状态，见下一节。
 
-常见 HTTP 状态码：`400` 参数无效，`401` App ID/Token 错误，`403` 订阅不属于该用户，`404` 订阅不存在，`502` Stripe 未能确认取消，`503` 支付配置或数据库暂不可用。收到 `5xx` 时可使用相同 `request_id` 重试。
+常见 HTTP 状态码：`400` 参数无效，`401` App ID/Token 错误，`403` 订阅不属于该用户，`404` 订阅不存在，`502` 渠道未能确认取消，`503` 支付配置或数据库暂不可用。收到 `5xx` 时可使用相同 `request_id` 重试。
 
 ## 5. 订阅状态通知
 
-支付站通过 Stripe webhook 确认订阅状态变化后调用中台。包括用户请求取消、管理员后台取消，以及 Stripe 侧发生的订阅状态更新。
+支付站确认订阅状态变化后调用中台。YooMoney 关闭续费后可能返回 canceled，已付权益保留至 effective_at。包括用户请求取消、管理员后台取消，以及 Stripe 侧发生的订阅状态更新。
 
 ```http
 POST /api/v3/application/woocommerce/subscription/status
@@ -455,16 +474,35 @@ X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000045
 
 中台不需要重复处理这条官网回调。中台只接收第 3 节的 V3 订单通知。
 
-## 8. Stripe 付款成功和回跳
+## 8. 浏览器跳转与付款确认
 
-官网或 App 先打开第 2 节商品同步返回的支付链接。结账表单随后向支付站提交 `POST /api/payment`，包含 `product`、`source`、`email`、`userid` 或 `device_id`、`subscribe` 和 `scheme_id`，支付站返回 Stripe Checkout URL。这个接口是购买端到支付站的接口，不是中台接口。
+支付站验证商品、套餐、用户标识、币种和金额后，返回 HTTP 303，浏览器直接打开 Location 中的渠道地址。Stripe 单买使用 payment，自动续订使用 subscription。YooMoney 单买进入支付页，订阅进入授权页。授权或页面跳转成功后仍需等待渠道确认扣款。
 
-1. 浏览器向支付站 `POST /api/payment` 请求创建 Stripe Checkout Session。
-2. Stripe 付款后回到支付站 `/stripe/return`，支付站验证 Checkout Session 与本地订单的关联，并立即 303 跳转到 `/orders-success/?key=...`。
-3. Stripe 通过 `POST /stripe/webhook` 发送签名事件。支付站验证签名后更新订单状态为已付款，再排队通知中台和符合条件的官网。
-4. 成功页以 webhook 更新的订单状态为准。若 webhook 还在处理中，页面暂时显示确认中并自动查询，不会把仅有浏览器回跳当成付款成功。
+沙盒示例与正式示例使用同一商品和套餐。下列邮箱和用户 ID 仅演示格式。收款前替换为实际登录账号，避免为示例用户开通权益。
 
-Stripe webhook 处理一次性付款、异步付款结果、`invoice.paid` 续费以及订阅状态更新。取消状态通过第 5 节的接口同步，不会伪装成已付款订单。退款和付款失败目前不通过已付款接口发送，如需同步退款或失败状态，应另定事件接口。
+**沙盒 · Stripe**
+
+```text
+https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+```
+
+**沙盒 · YooMoney**
+
+```text
+https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
+
+**正式 · Stripe**
+
+```text
+https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+```
+
+**正式 · YooMoney**
+
+```text
+https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
 
 ## 9. 中台开发验收清单
 

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -35,13 +36,17 @@ type catalogPrice struct {
 }
 
 type catalogProductLinks struct {
-	OneTimeWeb string `json:"one_time_web"`
-	OneTimeApp string `json:"one_time_app"`
+	YooMoneyWeb string `json:"one_time_yoomoney_web"`
+	YooMoneyApp string `json:"one_time_yoomoney_app"`
+	OneTimeWeb  string `json:"one_time_web"`
+	OneTimeApp  string `json:"one_time_app"`
 }
 
 type catalogPlanLinks struct {
-	Web string `json:"web"`
-	App string `json:"app"`
+	YooMoneyWeb string `json:"yoomoney_web"`
+	YooMoneyApp string `json:"yoomoney_app"`
+	Web         string `json:"web"`
+	App         string `json:"app"`
 }
 
 type catalogPlan struct {
@@ -52,20 +57,22 @@ type catalogPlan struct {
 	FirstPaymentAmountMinor int64            `json:"first_payment_amount_minor"`
 	FirstDiscountPercent    int              `json:"first_discount_percent"`
 	Active                  bool             `json:"active"`
+	TestPaymentLinks        catalogPlanLinks `json:"test_payment_links"`
 	PaymentLinks            catalogPlanLinks `json:"payment_links"`
 }
 
 type catalogProduct struct {
-	ProductKey   string              `json:"product_key"`
-	Slug         string              `json:"slug"`
-	Name         string              `json:"name"`
-	ImageURL     string              `json:"image_url"`
-	Currency     string              `json:"currency"`
-	Active       bool                `json:"active"`
-	OneTime      catalogPrice        `json:"one_time"`
-	PaymentLinks catalogProductLinks `json:"payment_links"`
-	Plans        []catalogPlan       `json:"plans"`
-	Aliases      []string            `json:"aliases"`
+	ProductKey       string              `json:"product_key"`
+	Slug             string              `json:"slug"`
+	Name             string              `json:"name"`
+	ImageURL         string              `json:"image_url"`
+	Currency         string              `json:"currency"`
+	Active           bool                `json:"active"`
+	OneTime          catalogPrice        `json:"one_time"`
+	TestPaymentLinks catalogProductLinks `json:"test_payment_links"`
+	PaymentLinks     catalogProductLinks `json:"payment_links"`
+	Plans            []catalogPlan       `json:"plans"`
+	Aliases          []string            `json:"aliases"`
 }
 
 type catalogSyncPayload struct {
@@ -115,35 +122,48 @@ func catalogStatusTone(status string) string {
 	}
 }
 
-func catalogPaymentLinks(base string, p product, scheme string, enabled bool) (web, app string) {
-	if !enabled || !p.Active {
+func catalogPaymentLinks(base string, p product, pl *plan, method string) (web, app string) {
+	if !p.Active || pl == nil && !p.OneTime || pl != nil && !pl.Active {
 		return "", ""
 	}
-	webQuery := "product=" + p.Slug + "&source=web&email={email}&userid={userid}"
-	appQuery := "product=" + p.Slug + "&source=app&device_id={device_id}"
-	if scheme == "" {
-		// The middleware validates the purchase mode on catalog link templates.
-		webQuery += "&subscribe=0"
-		appQuery += "&subscribe=0"
-	} else {
-		webQuery += "&subscribe=1&scheme_id=" + scheme
-		appQuery += "&subscribe=1&scheme_id=" + scheme
+	if method == "yoomoney" && (p.Currency != "usd" && p.Currency != "rub" || pl != nil && dukPaySubscriptionInterval(pl.Period, pl.Interval) == "") {
+		return "", ""
 	}
-	return base + "/checkout/?" + webQuery, base + "/checkout/?" + appQuery
+	price := p.Amount
+	mode := "&subscribe=0"
+	if pl != nil {
+		price = pl.Amount
+		mode = "&subscribe=1&scheme_id=" + url.QueryEscape(pl.Scheme)
+		if method == "yoomoney" && pl.FirstDiscount > 0 {
+			mode += "&fixed_price=1"
+		}
+	}
+	prefix := strings.TrimSuffix(base, "/") + "/checkout/?product=" + url.QueryEscape(p.Slug)
+	suffix := mode + "&amount=" + apiMoney(price) + "&currency=" + strings.ToUpper(p.Currency) + "&payment_method=" + method
+	return prefix + "&source=web&email={email}&userid={userid}" + suffix, prefix + "&source=app&device_id={device_id}" + suffix
 }
 
 func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) catalogSyncPayload {
 	p := snapshot.Product
+	sandbox := strings.TrimSuffix(siteURL, "/") + "/go-pay"
+	testLinks := catalogProductLinks{}
+	testLinks.OneTimeWeb, testLinks.OneTimeApp = catalogPaymentLinks(sandbox, p, nil, "stripe")
+	testLinks.YooMoneyWeb, testLinks.YooMoneyApp = catalogPaymentLinks(sandbox, p, nil, "yoomoney")
 	links := catalogProductLinks{}
-	links.OneTimeWeb, links.OneTimeApp = catalogPaymentLinks(siteURL, p, "", p.OneTime)
+	links.OneTimeWeb, links.OneTimeApp = catalogPaymentLinks(siteURL, p, nil, "stripe")
+	links.YooMoneyWeb, links.YooMoneyApp = catalogPaymentLinks(siteURL, p, nil, "yoomoney")
 	plans := make([]catalogPlan, 0, len(p.Plans))
 	for _, plan := range p.Plans {
-		web, app := catalogPaymentLinks(siteURL, p, plan.Scheme, plan.Active)
+		web, app := catalogPaymentLinks(siteURL, p, &plan, "stripe")
+		yw, ya := catalogPaymentLinks(siteURL, p, &plan, "yoomoney")
+		tw, ta := catalogPaymentLinks(sandbox, p, &plan, "stripe")
+		tyw, tya := catalogPaymentLinks(sandbox, p, &plan, "yoomoney")
 		plans = append(plans, catalogPlan{
-			SchemeID: plan.Scheme, Period: plan.Period, Interval: plan.Interval,
+			TestPaymentLinks: catalogPlanLinks{Web: tw, App: ta, YooMoneyWeb: tyw, YooMoneyApp: tya},
+			SchemeID:         plan.Scheme, Period: plan.Period, Interval: plan.Interval,
 			AmountMinor: plan.Amount, FirstPaymentAmountMinor: firstPaymentAmount(plan.Amount, plan.FirstDiscount),
 			FirstDiscountPercent: plan.FirstDiscount, Active: plan.Active,
-			PaymentLinks: catalogPlanLinks{Web: web, App: app},
+			PaymentLinks: catalogPlanLinks{Web: web, App: app, YooMoneyWeb: yw, YooMoneyApp: ya},
 		})
 	}
 	aliases := make([]string, len(snapshot.Aliases))
@@ -155,8 +175,8 @@ func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) 
 		Product: catalogProduct{
 			ProductKey: p.Slug, Slug: p.Slug, Name: p.Name, ImageURL: p.Image,
 			Currency: strings.ToUpper(p.Currency), Active: p.Active,
-			OneTime:      catalogPrice{Enabled: p.OneTime, AmountMinor: p.Amount},
-			PaymentLinks: links, Plans: plans, Aliases: aliases,
+			OneTime:          catalogPrice{Enabled: p.OneTime, AmountMinor: p.Amount},
+			TestPaymentLinks: testLinks, PaymentLinks: links, Plans: plans, Aliases: aliases,
 		},
 	}
 }

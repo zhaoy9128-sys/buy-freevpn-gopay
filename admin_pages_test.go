@@ -97,7 +97,7 @@ func TestProductListRendersEveryProductAndPagination(t *testing.T) {
 			t.Fatalf("product list omitted %q", value)
 		}
 	}
-	for _, value := range []string{`data-link-yoomoney`, `data-link-subscribe`} {
+	for _, value := range []string{`data-link-yoomoney`, "data-links-template", "data-product-options", "data-links-environment"} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("product links dialog omitted %q", value)
 		}

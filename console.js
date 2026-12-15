@@ -256,62 +256,76 @@ if (paymentLinks) {
   const source = paymentLinks.querySelector('[data-links-source]');
   const output = paymentLinks.querySelector('[data-links-url]');
   const status = paymentLinks.querySelector('[data-links-status]');
-  const choices = [
-    [paymentLinks.querySelector('[data-link-stripe]'), 'stripe', '0'],
-    [paymentLinks.querySelector('[data-link-yoomoney]'), 'dukpay/yoomoney', '0'],
-    [paymentLinks.querySelector('[data-link-subscribe]'), 'stripe', '1'],
-  ];
+  const list = paymentLinks.querySelector('[data-links-list]');
+  const template = paymentLinks.querySelector('[data-links-template]');
+  const environment = paymentLinks.querySelector('[data-links-environment]');
+  const buyer = paymentLinks.querySelector('[data-buyer]');
+  const open = paymentLinks.querySelector('[data-links-open]');
+  const copy = paymentLinks.querySelector('[data-links-copy]');
   let selected;
-  let current;
-  function selectLink(link) {
-    if (!link || link.hidden) {
-      selected = null;
-      output.value = '';
-      choices.forEach(([a]) => a.classList.remove('selected'));
-      return;
-    }
-    selected = link;
-    output.value = link.href;
-    choices.forEach(([a]) => a.classList.toggle('selected', a === link));
-  }
   function updatePaymentLinks() {
-    choices.forEach(([link, method, subscribe]) => {
-      const url = new URL(current.dataset.checkoutBase, location.origin);
-      url.searchParams.set('product', current.dataset.productSlug);
-      url.searchParams.set('source', source.value);
-      if (subscribe === '1') url.searchParams.set('subscribe', '1');
-      url.searchParams.set('payment_method', method);
-      link.href = url.href;
-      link.hidden = (subscribe === '0' && current.dataset.oneTime !== 'true') ||
-        (subscribe === '1' && current.dataset.hasSubscription !== 'true') ||
-        (method === 'dukpay/yoomoney' && !['usd', 'rub'].includes(current.dataset.productCurrency));
+    const web = source.value === 'web';
+    paymentLinks.querySelector('[data-buyer-label]').textContent = web ? '用户邮箱' : '设备 ID';
+    const id = buyer.value.trim();
+    const path = selected?.dataset[(environment.value === 'test' ? 'test' : 'live') + (web ? 'Web' : 'App')];
+    const valid = web ? /^[^@ ]+@[^@ ]+$/.test(id) : /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/i.test(id);
+    const link = path ? location.origin + path : '';
+    output.value = id && link ? link.replace('&userid={userid}', '').replace(web ? '{email}' : '{device_id}', encodeURIComponent(id)) : link;
+    open.hidden = !link || !valid;
+    if (open.hidden) open.removeAttribute('href');
+    else open.href = output.value;
+    copy.disabled = !link || (!!id && !valid);
+    status.textContent = !link ? '暂无可用链接' : !id ? '模板中的占位符由中台替换。' : !valid ? '请检查用户信息。' : '打开链接会创建付款订单。';
+  }
+  function selectLink(button) {
+    selected = button;
+    list.querySelectorAll('button').forEach(item => {
+      item.classList.toggle('selected', item === button);
+      item.setAttribute('aria-pressed', String(item === button));
     });
-    if (!selected || selected.hidden) {
-      const firstAvailable = choices.find(([link]) => !link.hidden);
-      selectLink(firstAvailable ? firstAvailable[0] : null);
-    } else {
-      selectLink(selected);
-    }
-    if (!selected) status.textContent = '此商品暂时没有可用付款链接。';
+    updatePaymentLinks();
   }
   document.querySelectorAll('[data-product-links]').forEach(button => {
     button.addEventListener('click', () => {
-      current = button;
-      selected = null;
-      paymentLinks.querySelector('[data-links-product]').textContent = button.dataset.productName;
-      source.value = 'web';
-      source.dispatchEvent(new Event('change', {bubbles: true}));
-      status.textContent = '点击付款方式打开；也可选中后复制对应链接。';
-      updatePaymentLinks();
+      const product = JSON.parse(button.dataset.productOptions);
+      paymentLinks.querySelector('[data-links-product]').textContent = product.name;
+      buyer.value = '';
+      environment.value = environment.querySelector('[selected]')?.value || 'test';
+      environment.dispatchEvent(new Event('change', { bubbles: true }));
+      list.replaceChildren();
+      function addGroup(title, price, links, testLinks, prefix, first) {
+        const options = template.content.firstElementChild.cloneNode(true);
+        const amount = product.currency + ' ' + (price / 100).toFixed(2);
+        for (const [method, key] of [['stripe', prefix], ['yoomoney', prefix + 'yoomoney_']]) {
+          const item = options.querySelector('[data-link-' + method + ']');
+          if (!links[key + 'web']) { item.remove(); continue; }
+          item.dataset.liveWeb = links[key + 'web'];
+          item.dataset.liveApp = links[key + 'app'];
+          item.dataset.testWeb = testLinks[key + 'web'];
+          item.dataset.testApp = testLinks[key + 'app'];
+          item.querySelector('[data-rate]').textContent = method === 'yoomoney' ? '折算 RUB' + (prefix ? '' : ' · 每期同价') :
+            first < price ? '首期 ' + product.currency + ' ' + (first / 100).toFixed(2) : amount;
+          item.addEventListener('click', () => selectLink(item));
+        }
+        if (!options.children.length) return;
+        const heading = document.createElement('h3');
+        heading.textContent = title + ' · ' + amount;
+        list.append(heading, options);
+      }
+      if (!button.dataset.scheme && product.one_time.enabled) addGroup('单次购买', product.one_time.amount_minor, product.payment_links, product.test_payment_links, 'one_time_');
+      for (const plan of product.plans) {
+        if (!plan.active || (button.dataset.scheme && button.dataset.scheme !== plan.scheme_id)) continue;
+        const unit = {day:'天', week:'周', month:'个月', year:'年'}[plan.period];
+        addGroup('订阅链接 · 每 ' + plan.interval + ' ' + unit + ' · ' + plan.scheme_id, plan.amount_minor, plan.payment_links, plan.test_payment_links, '', plan.first_payment_amount_minor);
+      }
+      selectLink(list.querySelector('button'));
       paymentLinks.showModal();
     });
   });
-  choices.forEach(([link]) => {
-    link.addEventListener('focus', () => selectLink(link));
-    link.addEventListener('pointerenter', () => selectLink(link));
-    link.addEventListener('click', () => selectLink(link));
-  });
-  source.addEventListener('change', updatePaymentLinks);
+  source.addEventListener('change', () => { buyer.value = ''; updatePaymentLinks(); });
+  environment.addEventListener('change', updatePaymentLinks);
+  buyer.addEventListener('input', updatePaymentLinks);
+  paymentLinks.addEventListener('close', () => { buyer.value = ''; output.value = ''; open.removeAttribute('href'); });
   paymentLinks.querySelector('[data-links-close]').addEventListener('click', () => paymentLinks.close());
   paymentLinks.addEventListener('click', event => { if (event.target === paymentLinks) paymentLinks.close(); });
   paymentLinks.querySelector('[data-links-copy]').addEventListener('click', async () => {

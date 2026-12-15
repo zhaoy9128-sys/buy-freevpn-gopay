@@ -11,22 +11,25 @@ import (
 )
 
 func TestCatalogPaymentLinksUseProductionSlugTemplates(t *testing.T) {
-	p := product{Slug: "goxvpn-vip-week", Active: true, OneTime: true}
-	web, app := catalogPaymentLinks("https://buy.freevpn.fyi", p, "", true)
-	if web != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0" {
+	p := product{Slug: "goxvpn-vip-week", Currency: "usd", Amount: 299, Active: true, OneTime: true}
+	web, app := catalogPaymentLinks("https://buy.freevpn.fyi", p, nil, "stripe")
+	if web != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe" {
 		t.Fatalf("unexpected web one-time link %q", web)
 	}
-	if app != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0" {
+	if app != "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe" {
 		t.Fatalf("unexpected app one-time link %q", app)
 	}
-	web, app = catalogPaymentLinks("https://buy.freevpn.fyi", p, "month_1", true)
+	web, app = catalogPaymentLinks("https://buy.freevpn.fyi", p, &plan{Scheme: "month_1", Amount: 999, Period: "month", Interval: 1, Active: true, FirstDiscount: 30}, "yoomoney")
 	if !strings.Contains(web, "subscribe=1&scheme_id=month_1") || !strings.Contains(app, "subscribe=1&scheme_id=month_1") {
 		t.Fatal("subscription links did not include the plan scheme")
+	}
+	if !strings.Contains(web, "&fixed_price=1&amount=9.99&currency=USD&payment_method=yoomoney") {
+		t.Fatal(web)
 	}
 	if strings.Contains(web, "/go-pay/") || strings.Contains(app, "/go-pay/") {
 		t.Fatal("catalog links must use the production checkout path")
 	}
-	if web, app = catalogPaymentLinks("https://buy.freevpn.fyi", product{Slug: p.Slug, Active: false, OneTime: true}, "", true); web != "" || app != "" {
+	if web, app = catalogPaymentLinks("https://buy.freevpn.fyi", product{Slug: p.Slug, Active: false, OneTime: true}, nil, "stripe"); web != "" || app != "" {
 		t.Fatal("inactive product exposed payment links")
 	}
 }
@@ -60,6 +63,19 @@ func TestCatalogPayloadIncludesPlansAliasesAndVersion(t *testing.T) {
 	aliases := productData["aliases"].([]any)
 	if len(aliases) != 1 || aliases[0] != "old-goxvpn-vip-week" {
 		t.Fatalf("catalog aliases missing: %s", body)
+	}
+	for _, field := range []string{"test_payment_links", "payment_links"} {
+		for _, links := range []map[string]any{productData[field].(map[string]any), productData["plans"].([]any)[0].(map[string]any)[field].(map[string]any)} {
+			if len(links) != 4 {
+				t.Fatal(links)
+			}
+			for name, v := range links {
+				link := v.(string)
+				if !strings.Contains(link, "amount=2.99&currency=USD") || strings.Contains(link, "/go-pay/") != (field == "test_payment_links") || strings.Contains(link, "payment_method=yoomoney") != strings.Contains(name, "yoomoney") {
+					t.Fatal(field, name, link)
+				}
+			}
+		}
 	}
 	plans := productData["plans"].([]any)
 	if len(plans) != 1 || plans[0].(map[string]any)["first_payment_amount_minor"] != float64(209) || plans[0].(map[string]any)["scheme_id"] != "week_1" {

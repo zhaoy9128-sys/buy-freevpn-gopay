@@ -112,6 +112,18 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Product unavailable", 404)
 		return
 	}
+	a.launchCheckout(w, r, p, v, false)
+}
+
+func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, v url.Values, direct bool) {
+	send := func(link string) {
+		if direct {
+			http.Redirect(w, r, link, http.StatusSeeOther)
+			return
+		}
+		respond(w, 200, map[string]string{"url": link})
+	}
+	var err error
 	key, source := v.Get("key"), v.Get("source")
 	if !keyRE.MatchString(key) || (source != "web" && source != "app") {
 		http.Error(w, "Invalid checkout", 400)
@@ -172,15 +184,54 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid payment method", 400)
 		return
 	}
-	if isDukPay && o.Period != "" {
-		http.Error(w, "DukPay direct checkout links support one-time payments only", 400)
-		return
+	if direct {
+		expected := o.Amount
+		if o.Period != "" {
+			expected = o.RecurringAmount
+		}
+		if !validLinkPrice(v, expected, p.Currency) {
+			http.Error(w, "The price has changed. Please reopen the product.", 400)
+			return
+		}
+	}
+	var cfg dukPayConfig
+	if isDukPay {
+		if o.Period != "" && (!direct || directChannel.Code != "YOOMONEY" || dukPaySubscriptionInterval(o.Period, o.Interval) == "") {
+			http.Error(w, "Unsupported subscription interval or payment method", 400)
+			return
+		}
+		o.ClientIP = paymentClientIP(r)
+		if o.ClientIP == "" {
+			http.Error(w, "Could not determine the buyer's public IP for YooMoney", 400)
+			return
+		}
+		cfg, err = a.loadDukPayConfig(r.Context(), a.isSandbox(), true)
+		if err != nil {
+			http.Error(w, "YooMoney is not available for this environment", 503)
+			return
+		}
 	}
 	if !isDukPay && !a.ready() {
 		http.Error(w, "Payments are being configured", 503)
 		return
 	}
-	if directChannel.Code == "YOOMONEY" && o.Currency == "usd" {
+	if direct && isDukPay {
+		if o.Period != "" {
+			// The fixed mandate uses the advertised regular price for every debit.
+			o.Amount, o.FirstDiscount, o.APIRequestedMethod = o.RecurringAmount, 0, "dukpay-subscription"
+		}
+		if o.Currency == "usd" {
+			o.Amount, err = usdToRUB(r.Context(), a.hc, o.Amount)
+			if err != nil {
+				http.Error(w, "YooMoney exchange rate unavailable", 503)
+				return
+			}
+			o.Currency = "rub"
+		}
+		if o.Period != "" {
+			o.RecurringAmount = o.Amount
+		}
+	} else if directChannel.Code == "YOOMONEY" && o.Currency == "usd" {
 		amount, err := checkoutRUBAmount(v.Get("rub_quote"), key, p, a.isSandbox(), time.Now())
 		if err != nil {
 			http.Error(w, "Refresh checkout to get the current YooMoney price.", http.StatusConflict)
@@ -216,10 +267,10 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if saved.Status == "completed" {
-		respond(w, 200, map[string]string{"url": a.receiptURL(key)})
+		send(a.receiptURL(key))
 		return
 	}
-	if saved.Currency != o.Currency || saved.Amount != o.Amount {
+	if saved.Currency != o.Currency || saved.Amount != o.Amount || saved.Period != o.Period || saved.Interval != o.Interval || saved.RecurringAmount != o.RecurringAmount || saved.ProductCode != o.ProductCode || saved.APIClient != "" {
 		http.Error(w, "Reload checkout to change the payment method or price.", http.StatusConflict)
 		return
 	}
@@ -243,27 +294,24 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Unable to open QR NSPK payment. Please retry this checkout or contact support.", 502)
 			return
 		}
-		respond(w, 200, map[string]string{"url": link})
+		send(link)
 		return
 	}
 	if isDukPay {
-		cfg, e := a.loadDukPayConfig(ctx, saved.TestMode, true)
-		if e != nil {
-			http.Error(w, "YooMoney is not available for this environment", 503)
-			return
+		var link string
+		var e error
+		if saved.Period != "" {
+			saved.Method = orderMethod
+			link, e = a.createDukPaySubscription(ctx, saved, "", cfg)
+		} else {
+			link, e = a.openDukPay(ctx, saved, directChannel.Code, dukPayProperties(directChannel.Code, o.ClientIP, saved.Name, "", ""), cfg)
 		}
-		clientIP := paymentClientIP(r)
-		if clientIP == "" {
-			http.Error(w, "Could not determine the buyer's public IP for YooMoney", 400)
-			return
-		}
-		link, e := a.openDukPay(ctx, saved, directChannel.Code, dukPayProperties(directChannel.Code, clientIP, saved.Name, "", ""), cfg)
 		if e != nil {
 			log.Printf("order %d DukPay %s: %v", saved.ID, directChannel.Code, e)
 			http.Error(w, "Unable to open YooMoney payment. Reload checkout and try again.", 502)
 			return
 		}
-		respond(w, 200, map[string]string{"url": link})
+		send(link)
 		return
 	}
 	s, err := a.checkoutSession(ctx, saved)
@@ -272,7 +320,7 @@ func (a *app) startPayment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to open the payment provider. Please retry.", 502)
 		return
 	}
-	respond(w, 200, map[string]string{"url": s.URL})
+	send(s.URL)
 }
 
 func (a *app) receiptURL(key string) string {

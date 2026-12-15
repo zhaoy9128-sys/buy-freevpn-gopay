@@ -127,6 +127,10 @@ func (a *app) withStripe(kind string, handler func(*app, http.ResponseWriter, *h
 			return
 		}
 		mode := cfg.Mode
+		if kind == "checkout" && (r.URL.Query().Has("amount") || r.URL.Query().Has("currency")) {
+			// Direct URLs identify their own environment. The sandbox prefix below always wins.
+			mode = "live"
+		}
 		if kind == "api" {
 			mode = cfg.APIMode
 		}

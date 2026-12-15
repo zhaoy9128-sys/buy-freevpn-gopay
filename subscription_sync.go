@@ -107,7 +107,7 @@ func (a *app) resolveCancellationSubscription(ctx context.Context, req subscript
 	err := a.db.QueryRowContext(ctx, `
 		WITH candidates AS (
 			SELECT s.id FROM subscriptions s JOIN orders initial ON initial.id=s.initial_order_id
-			WHERE NOT s.legacy AND initial.test_mode=$5 AND s.stripe_id IS NOT NULL
+			WHERE NOT s.legacy AND initial.test_mode=$5 AND (s.stripe_id IS NOT NULL OR (initial.payment_method='dukpay' AND initial.api_client_id IS NULL))
 			AND s.status IN ('active','trialing','past_due')`+subscriptionBuyerMatch+`
 			ORDER BY s.id LIMIT 2
 		), saved AS (
@@ -245,30 +245,15 @@ func (a *app) cancelSubscriptionAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Production subscription cannot be changed from sandbox", http.StatusNotFound)
 		return
 	}
-	cfg, err := a.loadPaymentConfig(r.Context())
+	snapshot, err := a.snapshotForOrderMode(r.Context(), testMode)
 	if err != nil {
-		http.Error(w, "Payment configuration unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	mode := "live"
-	if testMode {
-		mode = "test"
-	}
-	credentials, ok := cfg.Credentials[mode]
-	if !ok {
-		http.Error(w, "Stripe credentials unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	snapshot := *a
-	snapshot.stripeKey, snapshot.stripeSecret = credentials.Key, credentials.Webhook
-	if !snapshot.ready() {
-		http.Error(w, "Stripe cancellation is not enabled", http.StatusServiceUnavailable)
+		http.Error(w, "Payment configuration unavailable", 503)
 		return
 	}
 	result, err := snapshot.cancelSubscriptionForOwner(r.Context(), req.SubscriptionID, req.RequestID)
 	if err != nil {
 		log.Printf("middleware subscription cancellation %d request %s: %v", req.SubscriptionID, req.RequestID, err)
-		http.Error(w, "Stripe cancellation could not be confirmed", http.StatusBadGateway)
+		http.Error(w, "Cancellation could not be confirmed", http.StatusBadGateway)
 		return
 	}
 	respond(w, http.StatusOK, map[string]any{
@@ -294,11 +279,21 @@ func (a *app) cancelSubscriptionForOwner(ctx context.Context, id int64, requestI
 	var stripeID string
 	var currentStatus string
 	var alreadyCanceling bool
-	err := a.db.QueryRowContext(ctx, `
-		SELECT stripe_id,status,cancel_at_period_end
-		FROM subscriptions WHERE id=$1 AND NOT legacy`, id).Scan(&stripeID, &currentStatus, &alreadyCanceling)
+	var method string
+	var test bool
+	err := a.db.QueryRowContext(ctx, `SELECT coalesce(s.stripe_id,''),s.status,s.cancel_at_period_end,o.payment_method,o.test_mode
+      FROM subscriptions s JOIN orders o ON o.id=s.initial_order_id WHERE s.id=$1 AND NOT s.legacy`, id).Scan(&stripeID, &currentStatus, &alreadyCanceling, &method, &test)
 	if err != nil {
 		return result, err
+	}
+	if a.prefix != "" && !test {
+		return result, sql.ErrNoRows
+	}
+	if method == "dukpay" {
+		return a.cancelDukPaySubscription(ctx, id, test)
+	}
+	if !a.ready() {
+		return result, errors.New("Stripe unavailable")
 	}
 	if stripeID == "" {
 		return result, errors.New("subscription has no Stripe ID")
