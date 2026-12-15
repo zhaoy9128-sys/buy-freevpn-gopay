@@ -98,16 +98,16 @@ POST /api/v3/application/woocommerce/product/sync
       "amount_minor": 299
     },
     "payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
-      "one_time_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
-      "one_time_yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
-      "one_time_yoomoney_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney"
+      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_app": "",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
+      "one_time_yoomoney_app": ""
     },
     "test_payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
-      "one_time_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
-      "one_time_yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
-      "one_time_yoomoney_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney"
+      "one_time_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_app": "",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
+      "one_time_yoomoney_app": ""
     },
     "plans": [
       {
@@ -119,16 +119,16 @@ POST /api/v3/application/woocommerce/product/sync
         "first_discount_percent": 30,
         "active": true,
         "payment_links": {
-          "web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney",
-          "yoomoney_app": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney"
+          "web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "app": "",
+          "yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=yoomoney",
+          "yoomoney_app": ""
         },
         "test_payment_links": {
-          "web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=web&email={email}&userid={userid}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney",
-          "yoomoney_app": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&source=app&device_id={device_id}&subscribe=1&scheme_id=week_1&fixed_price=1&amount=2.99&currency=USD&payment_method=yoomoney"
+          "web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
+          "app": "",
+          "yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=yoomoney",
+          "yoomoney_app": ""
         }
       }
     ],
@@ -139,18 +139,23 @@ POST /api/v3/application/woocommerce/product/sync
 
 ### 直达收银台
 
-中台按商品 slug 和套餐 scheme_id 保存两个环境的完整模板。正式读取 payment_links，沙盒读取 test_payment_links。两组字段结构相同。按 catalog_version 更新，停用商品、套餐或空链接隐藏。后台切换环境会改变默认复制的链接，已发出的直达链接由路径决定环境。正式路径 /checkout/，沙盒路径 /go-pay/checkout/。原有不含价格的商品链接继续显示旧结账页。这次调整仅涉及商品直达链接。
+中台保存 `payment_links` 正式链接和 `test_payment_links` 沙盒链接，网站按环境取用。订阅从 `product.plans[]` 读取对应周期的 `web`（Stripe）或 `yoomoney_web`（YooMoney）。测试、正式链接路径已分别固定。
 
-| 位置 | Stripe 网站 / App | YooMoney 网站 / App |
-| --- | --- | --- |
-| product | one_time_web / one_time_app | one_time_yoomoney_web / one_time_yoomoney_app |
-| product.plans[] | web / app | yoomoney_web / yoomoney_app |
+链接只需这些参数：
 
-将网站模板中的 {email}、{userid} 或 App 模板中的 {device_id} 换成当前登录用户信息，分别对值进行 URL 编码，无 userid 删除整个参数。用户确认后用浏览器 GET 打开完整链接，允许 HTTP 303 跳转。禁止服务端预取。支付站按后台价格校验 amount 和 currency。单买用商品原价，订阅用每期原价，amount_minor 除以 100 后保留两位。多周期订阅必须携带同步的 scheme_id。不要用商品代码猜测周期。
+| 参数 | 说明 |
+| --- | --- |
+| `product` | 商品 slug |
+| `email` | 当前用户邮箱，URL 编码 |
+| `subscribe` | `1` 为订阅，`0` 为单次 |
+| `scheme_id` | 订阅周期编码，按商品同步值填写 |
+| `amount` | 商品或套餐的每期原价 |
+| `currency` | 商品币种，例如 `USD` |
+| `payment_method` | `stripe` 或 `yoomoney` |
 
-Stripe 按 first_payment_amount_minor 收首期，后续按 amount_minor 续费。YooMoney 按下单汇率换算成 RUB，固定周期等额扣款。首期有折扣的套餐，YooMoney 模板带 fixed_price=1，展示每期同价，不套用 Stripe 首期优惠。须在用户打开收银台前展示渠道、价格、周期和自动续费说明。
+不需要传 `source`。网站链接默认按网站订单处理。订阅链接带 `subscribe=1` 和套餐 `scheme_id`，单次链接带 `subscribe=0`。打开完整链接后，支付站直接跳转选定渠道。金额必须与后台商品价格相同。重复打开同渠道的待付款链接会复用原订单和收银台。
 
-回调沿用 V3。付款渠道为 stripe 或 dukpay，后者对应 YooMoney。保存实际币种及金额。按站点、test_mode 和 order_id 去重，按 subscription_id 关联各期，按 items 中的 product_slug 和 scheme_id 匹配套餐。只根据已鉴权的订单成功通知发放权益。取消时保留本期权益到 effective_at。沙盒严禁发放正式权益。
+Stripe 首期金额按套餐优惠计算，后续按套餐原价续费。YooMoney 将套餐原价按下单汇率换成 RUB，每期按相同金额扣款。付款确认、续费通知和期末取消继续使用 V3 订单及订阅接口。
 
 ### 成功响应
 
@@ -483,25 +488,25 @@ X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000045
 **沙盒 · Stripe**
 
 ```text
-https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
 ```
 
 **沙盒 · YooMoney**
 
 ```text
-https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
 ```
 
 **正式 · Stripe**
 
 ```text
-https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
 ```
 
 **正式 · YooMoney**
 
 ```text
-https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&source=web&email=buyer%40example.com&userid=10001&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
 ```
 
 ## 9. 中台开发验收清单

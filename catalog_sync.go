@@ -134,13 +134,10 @@ func catalogPaymentLinks(base string, p product, pl *plan, method string) (web, 
 	if pl != nil {
 		price = pl.Amount
 		mode = "&subscribe=1&scheme_id=" + url.QueryEscape(pl.Scheme)
-		if method == "yoomoney" && pl.FirstDiscount > 0 {
-			mode += "&fixed_price=1"
-		}
 	}
 	prefix := strings.TrimSuffix(base, "/") + "/checkout/?product=" + url.QueryEscape(p.Slug)
 	suffix := mode + "&amount=" + apiMoney(price) + "&currency=" + strings.ToUpper(p.Currency) + "&payment_method=" + method
-	return prefix + "&source=web&email={email}&userid={userid}" + suffix, prefix + "&source=app&device_id={device_id}" + suffix
+	return prefix + "&email={email}" + suffix, ""
 }
 
 func makeCatalogPayload(siteName, siteURL string, snapshot catalogSyncSnapshot) catalogSyncPayload {

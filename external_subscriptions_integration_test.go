@@ -19,19 +19,30 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	defer func() { a.hc = oldClient }()
 	creates := 0
 	catalogTest := false
+	expiredSessionObserved := false
 	reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
 	a.hc = &http.Client{Transport: refundTestTransport(func(r *http.Request) (*http.Response, error) {
 		h := make(http.Header)
 		var raw []byte
 		if r.URL.Host == "api.stripe.com" {
 			switch {
-			case strings.HasSuffix(r.URL.Path, "/checkout/sessions"):
+			case strings.Contains(r.URL.Path, "/checkout/sessions"):
+				if r.Method == http.MethodGet {
+					expiredSessionObserved = true
+					raw = []byte(`{"id":"cs_test_expired_catalog","status":"expired","payment_status":"unpaid"}`)
+					break
+				}
 				_ = r.ParseForm()
 				if catalogTest {
 					if r.PostForm.Get("mode") != "payment" && (r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month") {
 						t.Fatal(r.PostForm)
 					}
-					raw = []byte(`{"id":"cs_test_catalog_` + r.PostForm.Get("mode") + `","url":"https://checkout.stripe.com/c/pay/` + r.PostForm.Get("mode") + `"}`)
+					id, path := "cs_test_catalog_"+r.PostForm.Get("mode"), r.PostForm.Get("mode")
+					if expiredSessionObserved {
+						id, path = "cs_test_catalog_"+r.PostForm.Get("client_reference_id"), r.PostForm.Get("client_reference_id")
+						expiredSessionObserved = false
+					}
+					raw = []byte(`{"id":"` + id + `","url":"https://checkout.stripe.com/c/pay/` + path + `"}`)
 					break
 				}
 				if r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month" || r.PostForm.Get("line_items[0][price_data][recurring][interval_count]") != "3" {
@@ -200,6 +211,25 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				t.Fatal("retry", retry.Code, retry.Body.String())
 			}
 		}
+	}
+	var directProductID int64
+	if err := a.db.QueryRow("SELECT id FROM products WHERE slug='direct-test'").Scan(&directProductID); err != nil {
+		t.Fatal(err)
+	}
+	expiredKey := token()
+	if _, err := a.db.Exec(`INSERT INTO orders(checkout_key,product_id,product_slug,product_name,amount,currency,source,email,scheme,period,interval_count,status,payment_method,stripe_session,test_mode,recurring_amount)
+		VALUES($1,$2,'direct-test','Direct test',10000,'usd','web','retry-expired@example.com','month_1','month',1,'pending','stripe','cs_test_expired_catalog',true,10000)`, expiredKey, directProductID); err != nil {
+		t.Fatal(err)
+	}
+	expiredOrder, err := scanOrder(a.db.QueryRow("SELECT "+orderFields+" FROM orders WHERE checkout_key=$1", expiredKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := a.checkoutSession(ctx, expiredOrder)
+	wantSession := "cs_test_catalog_" + strconv.FormatInt(expiredOrder.ID, 10)
+	wantURL := "https://checkout.stripe.com/c/pay/" + strconv.FormatInt(expiredOrder.ID, 10)
+	if err != nil || reopened.ID != wantSession || reopened.URL != wantURL {
+		t.Fatal("expired Stripe checkout was not reopened", reopened, err)
 	}
 	charge.AccountID, charge.SubscriptionID = "duk-catalog-account", "duk-catalog-subscription"
 	for _, term := range []string{"1", "2", "2"} {

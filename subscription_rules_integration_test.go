@@ -52,6 +52,27 @@ func testBatchCancellationAndPurchaseRules(t *testing.T, a *app) {
 	if err := a.reserveOrder(ctx, appOrder, true); !errors.Is(err, errDuplicateSubscription) {
 		t.Fatal("App checkout bypassed Web device email reservation", err)
 	}
+	pendingStripe := makeOrder("pending-retry@example.com")
+	pendingStripe.Method = "stripe"
+	if err := a.reserveOrder(ctx, pendingStripe, true); err != nil {
+		t.Fatal("initial Stripe subscription checkout could not be reserved", err)
+	}
+	stripeRetry := pendingStripe
+	stripeRetry.Key = token()
+	var retryErr *pendingSubscriptionError
+	if err := a.reserveOrder(ctx, stripeRetry, true); !errors.As(err, &retryErr) || retryErr.Key != pendingStripe.Key {
+		t.Fatal("a pending Stripe retry should reuse its original checkout", err)
+	}
+	pendingYooMoney := pendingStripe
+	pendingYooMoney.Key, pendingYooMoney.Method = token(), "dukpay"
+	if err := a.reserveOrder(ctx, pendingYooMoney, true); err != nil {
+		t.Fatal("an unopened payment channel could not create its own pending checkout", err)
+	}
+	yooRetry := pendingYooMoney
+	yooRetry.Key = token()
+	if err := a.reserveOrder(ctx, yooRetry, true); !errors.As(err, &retryErr) || retryErr.Key != pendingYooMoney.Key {
+		t.Fatal("a pending YooMoney retry should reuse its original checkout", err)
+	}
 	var existingKey string
 	if err := a.db.QueryRow("SELECT checkout_key FROM orders WHERE email=$1", first.Email).Scan(&existingKey); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,10 @@ func directInputs(q url.Values, p product, source, device string) (url.Values, e
 			return nil, fmt.Errorf("Duplicate checkout parameter")
 		}
 	}
-	if source != q.Get("source") || (source != "web" && source != "app") {
+	if source == "" {
+		source = "web"
+	}
+	if source != "web" && source != "app" {
 		return nil, fmt.Errorf("Specify source=web or source=app")
 	}
 	if source == "web" && cleanEmail(q.Get("email")) == "" {
@@ -52,13 +55,13 @@ func directInputs(q url.Values, p product, source, device string) (url.Values, e
 			return nil, fmt.Errorf("Specify a valid subscription scheme_id")
 		}
 		q.Set("scheme_id", selected.Scheme)
-		if q.Get("payment_method") == "dukpay/yoomoney" && selected.FirstDiscount > 0 && q.Get("fixed_price") != "1" {
-			return nil, fmt.Errorf("YooMoney requires fixed_price=1 for equal recurring payments on this plan")
-		}
 	} else if q.Get("scheme_id") != "" {
 		return nil, fmt.Errorf("A billing cycle requires subscribe=1")
 	}
-	q.Set("device_id", device)
+	q.Set("source", source)
+	if device != "" {
+		q.Set("device_id", device)
+	}
 	q.Del("key")
 	q.Del("rub_quote")
 	return q, nil

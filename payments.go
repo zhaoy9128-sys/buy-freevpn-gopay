@@ -21,6 +21,7 @@ import (
 type stripeSession struct {
 	ID            string
 	URL           string
+	Status        string
 	Mode          string
 	PaymentStatus string `json:"payment_status"`
 	PaymentIntent string `json:"payment_intent"`
@@ -184,6 +185,11 @@ func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, 
 		http.Error(w, "Invalid payment method", 400)
 		return
 	}
+	if isDukPay {
+		o.Method = "dukpay"
+	} else {
+		o.Method = method
+	}
 	if direct {
 		expected := o.Amount
 		if o.Period != "" {
@@ -250,8 +256,14 @@ func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, 
 	ctx := r.Context()
 	err = a.reserveOrder(ctx, o, a.isSandbox())
 	if errors.Is(err, errDuplicateSubscription) {
-		http.Error(w, "An active subscription or pending subscription checkout already exists for this product. Please use your existing subscription or checkout.", http.StatusConflict)
-		return
+		var duplicate *pendingSubscriptionError
+		if errors.As(err, &duplicate) && duplicate.Key != "" {
+			key = duplicate.Key
+			o.Key = key
+		} else {
+			http.Error(w, "An active subscription already exists for this product.", http.StatusConflict)
+			return
+		}
 	}
 	if err != nil {
 		http.Error(w, "Unable to create order", 503)
@@ -270,17 +282,28 @@ func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, 
 		send(a.receiptURL(key))
 		return
 	}
-	if saved.Currency != o.Currency || saved.Amount != o.Amount || saved.Period != o.Period || saved.Interval != o.Interval || saved.RecurringAmount != o.RecurringAmount || saved.ProductCode != o.ProductCode || saved.APIClient != "" {
+	orderMethod := method
+	if isDukPay {
+		orderMethod = "dukpay"
+	}
+	reusingPendingOrder := saved.Status == "pending" && saved.Method == orderMethod && orderMethod != ""
+	if reusingPendingOrder {
+		// An initialized checkout has a locked exchange rate and provider session.
+		// Reuse its persisted price on retries even if today's quote changed.
+		o.Currency = saved.Currency
+		o.Amount = saved.Amount
+		o.RecurringAmount = saved.RecurringAmount
+		o.FirstDiscount = saved.FirstDiscount
+		o.ProductCode = saved.ProductCode
+		o.APIRequestedMethod = saved.APIRequestedMethod
+	}
+	if (!reusingPendingOrder && (saved.Currency != o.Currency || saved.Amount != o.Amount || saved.RecurringAmount != o.RecurringAmount)) || saved.Period != o.Period || saved.Interval != o.Interval || saved.ProductCode != o.ProductCode || saved.APIClient != "" {
 		http.Error(w, "Reload checkout to change the payment method or price.", http.StatusConflict)
 		return
 	}
 	// Atomically choose a gateway so retries cannot charge the same order twice
 	// through two different providers.
 	var claimed int64
-	orderMethod := method
-	if isDukPay {
-		orderMethod = "dukpay"
-	}
 	err = a.db.QueryRowContext(ctx, `UPDATE orders SET payment_method=$2
 		WHERE id=$1 AND status='pending' AND (payment_method=$2 OR (payment_method='' AND ($2='stripe' OR stripe_session IS NULL OR stripe_session=''))) RETURNING id`, saved.ID, orderMethod).Scan(&claimed)
 	if err != nil || (saved.Session != "" && method != "stripe") {
@@ -329,15 +352,31 @@ func (a *app) receiptURL(key string) string {
 
 func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, error) {
 	var session stripeSession
+	idempotencyKey := "gopay-checkout-" + o.Key
 	if o.Session != "" {
 		err := a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(o.Session), nil, "", &session)
 		if err == nil {
-			if !validProviderURL(session.URL, "stripe") {
-				return session, errors.New("checkout session has closed or returned an invalid URL")
+			if session.Status == "expired" && session.PaymentStatus != "paid" && o.Status == "pending" {
+				result, updateErr := a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=NULL,provider_url='' WHERE id=$1 AND stripe_session=$2 AND status='pending'", o.ID, o.Session)
+				if updateErr != nil {
+					return session, updateErr
+				}
+				if count, rowsErr := result.RowsAffected(); rowsErr != nil || count != 1 {
+					return session, errors.New("expired checkout could not be reopened")
+				}
+				idempotencyKey += "-expired-" + o.Session
+				o.Session = ""
+			} else {
+				if !validProviderURL(session.URL, "stripe") {
+					return session, errors.New("checkout session has closed or returned an invalid URL")
+				}
+				_, err = a.db.ExecContext(ctx, "UPDATE orders SET provider_url=$2 WHERE id=$1 AND stripe_session=$3", o.ID, session.URL, o.Session)
+				return session, err
 			}
-			_, err = a.db.ExecContext(ctx, "UPDATE orders SET provider_url=$2 WHERE id=$1 AND stripe_session=$3", o.ID, session.URL, o.Session)
 		}
-		return session, err
+		if err != nil {
+			return session, err
+		}
 	}
 	id := strconv.FormatInt(o.ID, 10)
 	cancelQuery := url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}}
@@ -377,7 +416,7 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 		v.Set("line_items[0][price_data][recurring][interval_count]", strconv.Itoa(o.Interval))
 		v.Set("subscription_data[metadata][gopay_order]", id)
 	}
-	if err := a.stripe(ctx, "POST", "checkout/sessions", v, "gopay-checkout-"+o.Key, &session); err != nil {
+	if err := a.stripe(ctx, "POST", "checkout/sessions", v, idempotencyKey, &session); err != nil {
 		return session, err
 	}
 	if !validProviderURL(session.URL, "stripe") || session.ID == "" {

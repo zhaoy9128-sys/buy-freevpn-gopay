@@ -475,7 +475,7 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 	source := q.Get("source")
 	if source == "" {
 		source = "app"
-		if q.Has("userid") {
+		if q.Has("userid") || q.Has("email") {
 			source = "web"
 		}
 	}
@@ -519,6 +519,8 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 	method := q.Get("payment_method")
 	if method == "" {
 		method = "stripe"
+	} else if method == "yoomoney" {
+		method = "dukpay/yoomoney"
 	}
 	directChannel, isDukPay := checkoutDukPayChannel(method)
 	if method != "stripe" && method != "nspk" && !isDukPay {

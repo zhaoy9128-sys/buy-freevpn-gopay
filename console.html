@@ -407,8 +407,7 @@
   <div class="payment-link-top"><div><h2 id="payment-links-title">选择付款方式</h2></div><button class="button" type="button" data-links-close aria-label="关闭">关闭</button></div>
   <p data-links-product class="settings-help"></p>
   <label class="payment-link-source">链接环境<select data-links-environment><option value="test" {{if .Sandbox}}selected{{end}}>沙盒测试 · /go-pay/checkout/</option><option value="live" {{if not .Sandbox}}selected{{end}}>正式收款 · /checkout/</option></select></label>
-  <label class="payment-link-source">购买来源<select data-links-source><option value="web">网站 · 邮箱</option><option value="app">App · 设备 ID</option></select></label>
-  <label class="payment-link-source"><span data-buyer-label>用户邮箱</span><input data-buyer autocomplete="off" placeholder="留空复制中台模板"></label>
+  <label class="payment-link-source">用户邮箱<input data-buyer autocomplete="email" placeholder="输入邮箱后打开收银台"></label>
   <div class="payment-link-group" data-links-list aria-label="单次购买与订阅链接"></div>
   <template data-links-template>
     <div class="payment-link-options">

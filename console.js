@@ -253,7 +253,6 @@ if (overview) {
 
 const paymentLinks = document.querySelector('[data-payment-link-dialog]');
 if (paymentLinks) {
-  const source = paymentLinks.querySelector('[data-links-source]');
   const output = paymentLinks.querySelector('[data-links-url]');
   const status = paymentLinks.querySelector('[data-links-status]');
   const list = paymentLinks.querySelector('[data-links-list]');
@@ -264,13 +263,11 @@ if (paymentLinks) {
   const copy = paymentLinks.querySelector('[data-links-copy]');
   let selected;
   function updatePaymentLinks() {
-    const web = source.value === 'web';
-    paymentLinks.querySelector('[data-buyer-label]').textContent = web ? '用户邮箱' : '设备 ID';
     const id = buyer.value.trim();
-    const path = selected?.dataset[(environment.value === 'test' ? 'test' : 'live') + (web ? 'Web' : 'App')];
-    const valid = web ? /^[^@ ]+@[^@ ]+$/.test(id) : /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/i.test(id);
+    const path = selected?.dataset[(environment.value === 'test' ? 'test' : 'live') + 'Web'];
+    const valid = /^[^@ ]+@[^@ ]+$/.test(id);
     const link = path ? location.origin + path : '';
-    output.value = id && link ? link.replace('&userid={userid}', '').replace(web ? '{email}' : '{device_id}', encodeURIComponent(id)) : link;
+    output.value = id && link ? link.replace('{email}', encodeURIComponent(id)) : link;
     open.hidden = !link || !valid;
     if (open.hidden) open.removeAttribute('href');
     else open.href = output.value;
@@ -291,7 +288,6 @@ if (paymentLinks) {
       paymentLinks.querySelector('[data-links-product]').textContent = product.name;
       buyer.value = '';
       environment.value = environment.querySelector('[selected]')?.value || 'test';
-      environment.dispatchEvent(new Event('change', { bubbles: true }));
       list.replaceChildren();
       function addGroup(title, price, links, testLinks, prefix, first) {
         const options = template.content.firstElementChild.cloneNode(true);
@@ -300,9 +296,7 @@ if (paymentLinks) {
           const item = options.querySelector('[data-link-' + method + ']');
           if (!links[key + 'web']) { item.remove(); continue; }
           item.dataset.liveWeb = links[key + 'web'];
-          item.dataset.liveApp = links[key + 'app'];
           item.dataset.testWeb = testLinks[key + 'web'];
-          item.dataset.testApp = testLinks[key + 'app'];
           item.querySelector('[data-rate]').textContent = method === 'yoomoney' ? '折算 RUB' + (prefix ? '' : ' · 每期同价') :
             first < price ? '首期 ' + product.currency + ' ' + (first / 100).toFixed(2) : amount;
           item.addEventListener('click', () => selectLink(item));
@@ -322,7 +316,6 @@ if (paymentLinks) {
       paymentLinks.showModal();
     });
   });
-  source.addEventListener('change', () => { buyer.value = ''; updatePaymentLinks(); });
   environment.addEventListener('change', updatePaymentLinks);
   buyer.addEventListener('input', updatePaymentLinks);
   paymentLinks.addEventListener('close', () => { buyer.value = ''; output.value = ''; open.removeAttribute('href'); });
