@@ -260,6 +260,7 @@ func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, 
 		if errors.As(err, &duplicate) && duplicate.Key != "" {
 			key = duplicate.Key
 			o.Key = key
+			err = nil
 		} else {
 			http.Error(w, "An active subscription already exists for this product.", http.StatusConflict)
 			return

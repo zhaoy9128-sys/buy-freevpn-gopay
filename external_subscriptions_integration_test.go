@@ -28,8 +28,14 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 			switch {
 			case strings.Contains(r.URL.Path, "/checkout/sessions"):
 				if r.Method == http.MethodGet {
-					expiredSessionObserved = true
-					raw = []byte(`{"id":"cs_test_expired_catalog","status":"expired","payment_status":"unpaid"}`)
+					if strings.HasSuffix(r.URL.Path, "/cs_test_expired_catalog") {
+						expiredSessionObserved = true
+						raw = []byte(`{"id":"cs_test_expired_catalog","status":"expired","payment_status":"unpaid"}`)
+					} else {
+						id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+						path := strings.TrimPrefix(id, "cs_test_catalog_")
+						raw = []byte(`{"id":"` + id + `","status":"open","url":"https://checkout.stripe.com/c/pay/` + path + `"}`)
+					}
 					break
 				}
 				_ = r.ParseForm()
@@ -205,6 +211,8 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 		}
 		if tc.method == "yoomoney" && tc.mode != "" {
 			r.AddCookie(w.Result().Cookies()[0])
+		}
+		if tc.mode != "" {
 			retry := httptest.NewRecorder()
 			a.checkout(retry, r)
 			if retry.Code != 303 || retry.Header().Get("Location") != tc.link {
