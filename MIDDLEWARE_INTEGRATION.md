@@ -153,7 +153,7 @@ POST /api/v3/application/woocommerce/product/sync
 | `currency` | 商品币种，例如 `USD` |
 | `payment_method` | `stripe` 或 `yoomoney` |
 
-不需要传 `source`。网站链接默认按网站订单处理。订阅链接带 `subscribe=1` 和套餐 `scheme_id`，单次链接带 `subscribe=0`。打开完整链接后，支付站直接跳转选定渠道。金额必须与后台商品价格相同。重复打开同渠道的待付款链接会复用原订单和收银台。
+不需要传 `source`。网站链接默认按网站订单处理。App 没有账户邮箱时，将 `email` 填为 `{device_id}@apple.com`，支付站会识别此格式并把设备 ID 传入中台订单追踪，因此也无需单独传 `device_id`。订阅链接带 `subscribe=1` 和套餐 `scheme_id`，单次链接带 `subscribe=0`。打开完整链接后，支付站直接跳转选定渠道。金额必须与后台商品价格相同。重复打开同渠道的待付款链接会复用原订单和收银台。无需 `middleware_trade_no`。
 
 Stripe 首期金额按套餐优惠计算，后续按套餐原价续费。YooMoney 将套餐原价按下单汇率换成 RUB，每期按相同金额扣款。付款确认、续费通知和期末取消继续使用 V3 订单及订阅接口。
 

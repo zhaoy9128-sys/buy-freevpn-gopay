@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	creates := 0
 	catalogTest := false
 	expiredSessionObserved := false
+	checkoutSessionPaths := map[string]string{}
 	reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
 	a.hc = &http.Client{Transport: refundTestTransport(func(r *http.Request) (*http.Response, error) {
 		h := make(http.Header)
@@ -33,7 +35,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 						raw = []byte(`{"id":"cs_test_expired_catalog","status":"expired","payment_status":"unpaid"}`)
 					} else {
 						id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-						path := strings.TrimPrefix(id, "cs_test_catalog_")
+						path := checkoutSessionPaths[id]
 						raw = []byte(`{"id":"` + id + `","status":"open","url":"https://checkout.stripe.com/c/pay/` + path + `"}`)
 					}
 					break
@@ -43,11 +45,12 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 					if r.PostForm.Get("mode") != "payment" && (r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month") {
 						t.Fatal(r.PostForm)
 					}
-					id, path := "cs_test_catalog_"+r.PostForm.Get("mode"), r.PostForm.Get("mode")
+					id, path := "cs_test_catalog_"+r.PostForm.Get("client_reference_id"), r.PostForm.Get("mode")
 					if expiredSessionObserved {
 						id, path = "cs_test_catalog_"+r.PostForm.Get("client_reference_id"), r.PostForm.Get("client_reference_id")
 						expiredSessionObserved = false
 					}
+					checkoutSessionPaths[id] = path
 					raw = []byte(`{"id":"` + id + `","url":"https://checkout.stripe.com/c/pay/` + path + `"}`)
 					break
 				}
@@ -219,6 +222,18 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				t.Fatal("retry", retry.Code, retry.Body.String())
 			}
 		}
+	}
+	appEmail := "app-device-123@apple.com"
+	appRequest := httptest.NewRequest("GET", "/checkout/?product=direct-test&email="+url.QueryEscape(appEmail)+"&subscribe=1&scheme_id=month_1&amount=100.00&currency=RUB&payment_method=stripe", nil)
+	appRequest.RemoteAddr = "77.88.8.8:5555"
+	appResponse := httptest.NewRecorder()
+	a.checkout(appResponse, appRequest)
+	if appResponse.Code != http.StatusSeeOther {
+		t.Fatal("device-alias email did not open checkout", appResponse.Code, appResponse.Body.String())
+	}
+	var appSource, appDevice string
+	if err := a.db.QueryRow("SELECT source,device_id FROM orders WHERE email=$1 AND product_slug='direct-test' ORDER BY id DESC LIMIT 1", appEmail).Scan(&appSource, &appDevice); err != nil || appSource != "app" || appDevice != "app-device-123" {
+		t.Fatal("device alias was not linked to the app order", appSource, appDevice, err)
 	}
 	var directProductID int64
 	if err := a.db.QueryRow("SELECT id FROM products WHERE slug='direct-test'").Scan(&directProductID); err != nil {

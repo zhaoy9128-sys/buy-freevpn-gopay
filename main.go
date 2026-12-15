@@ -473,9 +473,12 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := q.Get("source")
+	appDevice := appDeviceFromBillingEmail(q.Get("email"))
 	if source == "" {
 		source = "app"
-		if q.Has("userid") || q.Has("email") {
+		if q.Has("userid") {
+			source = "web"
+		} else if q.Has("email") && appDevice == "" {
 			source = "web"
 		}
 	}
@@ -491,6 +494,9 @@ func (a *app) checkout(w http.ResponseWriter, r *http.Request) {
 	userID, device := q.Get("userid"), q.Get("device_id")
 	if device == "" {
 		device = q.Get("deviceId")
+	}
+	if device == "" && source == "app" {
+		device = appDevice
 	}
 	if (userID != "" && !idRE.MatchString(userID)) || (device != "" && !deviceRE.MatchString(strings.ToLower(device))) {
 		http.Error(w, "Invalid buyer reference", 400)
@@ -579,6 +585,19 @@ func cleanEmail(raw string) string {
 		return ""
 	}
 	return raw
+}
+
+func appDeviceFromBillingEmail(raw string) string {
+	email := cleanEmail(raw)
+	device, domain, ok := strings.Cut(email, "@")
+	if !ok || !strings.EqualFold(domain, "apple.com") {
+		return ""
+	}
+	device = strings.ToLower(device)
+	if !deviceRE.MatchString(device) {
+		return ""
+	}
+	return device
 }
 
 func (a *app) ready() bool {

@@ -55,3 +55,19 @@ func TestDirectProductLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestAppDeviceEmailAlias(t *testing.T) {
+	for _, test := range []struct {
+		email string
+		want  string
+	}{
+		{"device-123@apple.com", "device-123"},
+		{"DEVICE-123@APPLE.COM", "device-123"},
+		{"buyer@example.com", ""},
+		{"invalid device@apple.com", ""},
+	} {
+		if got := appDeviceFromBillingEmail(test.email); got != test.want {
+			t.Errorf("appDeviceFromBillingEmail(%q) = %q, want %q", test.email, got, test.want)
+		}
+	}
+}
