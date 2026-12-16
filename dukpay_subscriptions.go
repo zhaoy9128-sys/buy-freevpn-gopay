@@ -147,14 +147,63 @@ func (a *app) recordDukPaySubscriptionError(id int64, cause error) {
 }
 
 type dukPaySubscriptionCharge struct {
-	AccountID      string      `json:"accountId"`
-	SubscriptionID string      `json:"subscriptionId"`
-	OrderNo        string      `json:"orderNo"`
-	Amount         json.Number `json:"amount"`
-	Currency       string      `json:"currency"`
-	Term           json.Number `json:"termNo"`
-	Status         string      `json:"status"`
-	PeriodEnd      string      `json:"planEndTime"`
+	AccountID      string          `json:"accountId"`
+	SubscriptionID string          `json:"subscriptionId"`
+	OrderNo        string          `json:"orderNo"`
+	Amount         json.Number     `json:"amount"`
+	Currency       string          `json:"currency"`
+	Term           json.Number     `json:"termNo"`
+	Status         string          `json:"status"`
+	PeriodEnd      dukPayTimeValue `json:"planEndTime"`
+}
+
+// DukPay has returned period end values as either formatted dates or Unix
+// timestamps. Accept both representations in subscription queries and callbacks.
+type dukPayTimeValue string
+
+func (v *dukPayTimeValue) UnmarshalJSON(raw []byte) error {
+	value := strings.TrimSpace(string(raw))
+	if value == "" || value == "null" {
+		*v = ""
+		return nil
+	}
+	if value[0] == '"' {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return err
+		}
+		*v = dukPayTimeValue(text)
+		return nil
+	}
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		return errors.New("invalid DukPay period end")
+	}
+	*v = dukPayTimeValue(value)
+	return nil
+}
+
+func parseDukPayPeriodEnd(value dukPayTimeValue) (time.Time, error) {
+	text := strings.TrimSpace(string(value))
+	if timestamp, err := strconv.ParseInt(text, 10, 64); err == nil {
+		if timestamp <= 0 {
+			return time.Time{}, errors.New("invalid DukPay period end")
+		}
+		switch len(text) {
+		case 10:
+			return time.Unix(timestamp, 0).UTC(), nil
+		case 13:
+			return time.UnixMilli(timestamp).UTC(), nil
+		default:
+			return time.Time{}, errors.New("invalid DukPay period end")
+		}
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
+		return parsed.UTC(), nil
+	}
+	if parsed, err := time.ParseInLocation("2006-01-02 15:04:05", text, time.FixedZone("UTC+8", 8*3600)); err == nil {
+		return parsed.UTC(), nil
+	}
+	return time.Time{}, errors.New("invalid DukPay period end")
 }
 
 func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySubscriptionCharge, test bool) error {
@@ -163,7 +212,7 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	}
 	term, termErr := strconv.Atoi(charge.Term.String())
 	amount, amountErr := parseDukPayAmount(charge.Amount.String())
-	end, timeErr := time.ParseInLocation("2006-01-02 15:04:05", charge.PeriodEnd, time.FixedZone("UTC+8", 8*3600))
+	end, timeErr := parseDukPayPeriodEnd(charge.PeriodEnd)
 	if termErr != nil || term < 1 || amountErr != nil || timeErr != nil || charge.AccountID == "" || charge.SubscriptionID == "" || charge.OrderNo == "" {
 		return errors.New("invalid DukPay subscription charge")
 	}
@@ -194,10 +243,11 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	} else if n == 0 {
 		var saved string
 		err := tx.QueryRowContext(ctx, "SELECT provider_order FROM dukpay_subscription_charges WHERE order_id=$1 AND term_no=$2", initialID, term).Scan(&saved)
-		currentProviderOrder := dukPayScopedID(test, charge.OrderNo)
-		if err == nil && saved != currentProviderOrder && strings.HasPrefix(saved, "reconcile:") && !strings.HasPrefix(currentProviderOrder, "reconcile:") {
+		savedProviderOrder := dukPayUnscopedID(test, saved)
+		currentProviderOrder := dukPayUnscopedID(test, charge.OrderNo)
+		if err == nil && saved != dukPayScopedID(test, charge.OrderNo) && strings.HasPrefix(savedProviderOrder, "reconcile:") && !strings.HasPrefix(currentProviderOrder, "reconcile:") {
 			var result sql.Result
-			result, err = tx.ExecContext(ctx, `UPDATE dukpay_subscription_charges SET provider_order=$3 WHERE order_id=$1 AND term_no=$2 AND provider_order=$4`, initialID, term, currentProviderOrder, saved)
+			result, err = tx.ExecContext(ctx, `UPDATE dukpay_subscription_charges SET provider_order=$3 WHERE order_id=$1 AND term_no=$2 AND provider_order=$4`, initialID, term, dukPayScopedID(test, charge.OrderNo), saved)
 			if err == nil {
 				var updated int64
 				updated, err = result.RowsAffected()
@@ -206,13 +256,13 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 				}
 			}
 		}
-		if err == nil && saved != currentProviderOrder && strings.HasPrefix(currentProviderOrder, "reconcile:") && !strings.HasPrefix(saved, "reconcile:") {
+		if err == nil && saved != dukPayScopedID(test, charge.OrderNo) && strings.HasPrefix(currentProviderOrder, "reconcile:") && !strings.HasPrefix(savedProviderOrder, "reconcile:") {
 			// The signed provider query and the verified callback can race. Once
 			// the callback has recorded the real DukPay order number, the query's
 			// synthetic reference is already covered by that committed term.
 			return tx.Commit()
 		}
-		if err != nil || saved != currentProviderOrder {
+		if err != nil || saved != dukPayScopedID(test, charge.OrderNo) {
 			return errors.New("DukPay subscription term already recorded with a different order")
 		}
 		return tx.Commit()

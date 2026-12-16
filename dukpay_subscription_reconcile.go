@@ -13,10 +13,10 @@ import (
 )
 
 type dukPaySubscriptionPlan struct {
-	Term   json.Number `json:"termNo"`
-	Amount json.Number `json:"amount"`
-	Status string      `json:"status"`
-	End    string      `json:"endTime"`
+	Term   json.Number     `json:"termNo"`
+	Amount json.Number     `json:"amount"`
+	Status string          `json:"status"`
+	End    dukPayTimeValue `json:"endTime"`
 }
 
 type dukPaySubscriptionState struct {

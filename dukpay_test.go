@@ -21,6 +21,49 @@ import (
 	"time"
 )
 
+func TestDukPayPeriodEndParsing(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{name: "unix seconds", raw: `{"endTime":1799539200}`, want: "2027-01-10T00:00:00Z"},
+		{name: "unix milliseconds", raw: `{"endTime":1799539200000}`, want: "2027-01-10T00:00:00Z"},
+		{name: "seconds as string", raw: `{"endTime":"1799539200"}`, want: "2027-01-10T00:00:00Z"},
+		{name: "milliseconds as string", raw: `{"endTime":"1799539200000"}`, want: "2027-01-10T00:00:00Z"},
+		{name: "RFC3339", raw: `{"endTime":"2027-01-10T00:00:00Z"}`, want: "2027-01-10T00:00:00Z"},
+		{name: "UTC+8 date", raw: `{"endTime":"2027-01-10 08:00:00"}`, want: "2027-01-10T00:00:00Z"},
+		{name: "zero timestamp", raw: `{"endTime":0}`, wantErr: true},
+		{name: "negative timestamp", raw: `{"endTime":-1799539200}`, wantErr: true},
+		{name: "unsupported timestamp width", raw: `{"endTime":17995392000}`, wantErr: true},
+		{name: "empty value", raw: `{"endTime":null}`, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var response struct {
+				End dukPayTimeValue `json:"endTime"`
+			}
+			if err := json.Unmarshal([]byte(test.raw), &response); err != nil {
+				if test.wantErr {
+					return
+				}
+				t.Fatal(err)
+			}
+			got, err := parseDukPayPeriodEnd(response.End)
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("expected invalid timestamp, got %s", got)
+				}
+				return
+			}
+			if err != nil || got.Format(time.RFC3339) != test.want {
+				t.Fatalf("got %s, %v, want %s", got.Format(time.RFC3339), err, test.want)
+			}
+		})
+	}
+}
+
 func testDukPayKeys(t *testing.T) (dukPayConfig, *rsa.PrivateKey) {
 	t.Helper()
 	merchant, e := rsa.GenerateKey(rand.Reader, 2048)

@@ -121,7 +121,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				if dukSubscriptionInactive {
 					response = `{"accountId":"duk-sandbox-account","subscriptionId":"duk-sandbox-subscription","status":"inactive","currentTerm":0,"plans":[]}`
 				} else {
-					response = `{"accountId":"duk-sandbox-account","subscriptionId":"duk-sandbox-subscription","status":"subscribing","currentTerm":1,"plans":[{"termNo":1,"amount":"100.00","status":"success","endTime":"2027-01-10 08:00:00"}]}`
+					response = `{"accountId":"duk-sandbox-account","subscriptionId":"duk-sandbox-subscription","status":"subscribing","currentTerm":1,"plans":[{"termNo":1,"amount":"100.00","status":"success","endTime":1799539200}]}`
 				}
 			case "subscriptionCancel":
 				raw = []byte(`{"code":"0"}`)
@@ -233,6 +233,29 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 		if w := cancel("api-test-a"); w.Code != 200 || !strings.Contains(w.Body.String(), `"auto_renew":false`) {
 			t.Fatal("period-end cancellation failed", w.Code, w.Body.String())
 		}
+	}
+	var liveOrderID int64
+	if err := a.db.QueryRow(`INSERT INTO orders(checkout_key,product_slug,product_name,amount,currency,source,email,period,interval_count,status,payment_method,test_mode,api_requested_method)
+		VALUES($1,'duk-live-dedup','DukPay live dedup test',10000,'rub','web','live-dedup@example.com','month',1,'pending','dukpay',false,'dukpay-subscription') RETURNING id`, token()).Scan(&liveOrderID); err != nil {
+		t.Fatal("could not create live-mode deduplication fixture", err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO dukpay_subscriptions(order_id,account_id,provider_id,subscription_requested)
+		VALUES($1,'live:duk-live-account','live:duk-live-subscription',true)`, liveOrderID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO dukpay_subscription_charges(order_id,term_no,provider_order)
+		VALUES($1,1,'live:reconcile:duk-live-subscription:1')`, liveOrderID); err != nil {
+		t.Fatal(err)
+	}
+	liveCharge := dukPaySubscriptionCharge{AccountID: "duk-live-account", SubscriptionID: "duk-live-subscription", OrderNo: "duk-live-order-1", Amount: "100.00", Currency: "RUB", Term: "1", Status: "success", PeriodEnd: "1799539200"}
+	for range 2 {
+		if err := a.applyDukPaySubscriptionCharge(ctx, liveCharge, false); err != nil {
+			t.Fatal("live DukPay lookup and callback were not safely deduplicated", err)
+		}
+	}
+	var liveProviderOrder string
+	if err := a.db.QueryRow(`SELECT provider_order FROM dukpay_subscription_charges WHERE order_id=$1 AND term_no=1`, liveOrderID).Scan(&liveProviderOrder); err != nil || liveProviderOrder != "live:duk-live-order-1" {
+		t.Fatal("live reconciliation reference was not replaced with the verified provider order", liveProviderOrder, err)
 	}
 	catalogTest = true
 	if _, err := a.db.Exec(`INSERT INTO products(slug,name,currency,amount,one_time,active) VALUES('direct-test','Direct test','rub',10000,true,true);
