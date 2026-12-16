@@ -288,14 +288,20 @@ CREATE TABLE IF NOT EXISTS dukpay_subscriptions (
     payment_url text NOT NULL DEFAULT '',
     account_requested boolean NOT NULL DEFAULT false,
     subscription_requested boolean NOT NULL DEFAULT false,
-    last_result text NOT NULL DEFAULT ''
+    last_result text NOT NULL DEFAULT '',
+    provider_status text NOT NULL DEFAULT 'init',
+    next_check timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE dukpay_subscriptions ADD COLUMN IF NOT EXISTS provider_status text NOT NULL DEFAULT 'init';
+ALTER TABLE dukpay_subscriptions ADD COLUMN IF NOT EXISTS next_check timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS dukpay_subscription_charges (
     order_id bigint NOT NULL REFERENCES dukpay_subscriptions(order_id),
     term_no integer NOT NULL,
     provider_order text UNIQUE NOT NULL,
     PRIMARY KEY(order_id,term_no)
 );
+CREATE INDEX IF NOT EXISTS dukpay_subscriptions_pending ON dukpay_subscriptions(next_check)
+    WHERE provider_status IN ('init','subscribing','withholding','canceling');
 
 
 INSERT INTO subscription_syncs(subscription_id)

@@ -259,6 +259,7 @@ func main() {
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runPaymentAPIDeliveries()
 		go a.runDukPayChecks()
+		go a.runDukPaySubscriptionChecks()
 		go a.runNSPKChecks()
 		go a.runDeliveries()
 		go a.runCatalogSyncs()

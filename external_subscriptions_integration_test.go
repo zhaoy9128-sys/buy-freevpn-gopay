@@ -20,6 +20,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	defer func() { a.hc = oldClient }()
 	creates := 0
 	catalogTest := false
+	dukSubscriptionInactive := true
 	expiredSessionObserved := false
 	failExpiredCreation := false
 	var expiredIdempotencyKeys []string
@@ -113,6 +114,15 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 					t.Fatal("unexpected DukPay subscription request")
 				}
 				response = `{"subscriptionId":"duk-sandbox-subscription","status":"init","channelAttrs":{"authUrl":"https://pay.dukpay.test/subscribe"}}`
+			case "subscriptionQuery":
+				if !strings.Contains(string(plain), `"subscriptionId":"duk-sandbox-subscription"`) {
+					t.Fatal("subscription status query did not use the saved DukPay ID")
+				}
+				if dukSubscriptionInactive {
+					response = `{"accountId":"duk-sandbox-account","subscriptionId":"duk-sandbox-subscription","status":"inactive","currentTerm":0,"plans":[]}`
+				} else {
+					response = `{"accountId":"duk-sandbox-account","subscriptionId":"duk-sandbox-subscription","status":"subscribing","currentTerm":1,"plans":[{"termNo":1,"amount":"100.00","status":"success","endTime":"2027-01-10 08:00:00"}]}`
+				}
 			case "subscriptionCancel":
 				raw = []byte(`{"code":"0"}`)
 			default:
@@ -170,9 +180,28 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	if readID(create("dukpay", dukBody)) != dukOrder || creates != 2 {
 		t.Fatal("DukPay retry created another subscription")
 	}
+	if err := a.reconcileDukPaySubscription(ctx, dukOrder, true); err != nil {
+		t.Fatal("DukPay inactive authorization state could not be queried", err)
+	}
+	var reconciledStatus string
+	if err := a.db.QueryRow("SELECT status FROM orders WHERE id=$1", dukOrder).Scan(&reconciledStatus); err != nil || reconciledStatus != "pending" {
+		t.Fatal("a not-yet-authorized subscription was incorrectly closed", reconciledStatus, err)
+	}
+	dukSubscriptionInactive = false
+	if err := a.reconcileDukPaySubscription(ctx, dukOrder, true); err != nil {
+		t.Fatal("DukPay signed subscription query did not recover the successful first payment", err)
+	}
+	var reconciledSubscription int64
+	if err := a.db.QueryRow("SELECT status,subscription_id FROM orders WHERE id=$1", dukOrder).Scan(&reconciledStatus, &reconciledSubscription); err != nil || reconciledStatus != "completed" || reconciledSubscription == 0 {
+		t.Fatal("DukPay first-term query did not activate the local order", reconciledStatus, reconciledSubscription, err)
+	}
 	charge := dukPaySubscriptionCharge{AccountID: "duk-sandbox-account", SubscriptionID: "duk-sandbox-subscription", OrderNo: "duk-first-term", Amount: "100.000000", Currency: "RUB", Term: "1", Status: "success", PeriodEnd: "2027-01-10 08:00:00"}
 	if err := a.applyDukPaySubscriptionCharge(ctx, charge, true); err != nil {
-		t.Fatal(err)
+		t.Fatal("late DukPay first-term callback was not safely deduplicated", err)
+	}
+	var providerOrder string
+	if err := a.db.QueryRow("SELECT provider_order FROM dukpay_subscription_charges WHERE order_id=$1 AND term_no=1", dukOrder).Scan(&providerOrder); err != nil || providerOrder != "duk-first-term" {
+		t.Fatal("late DukPay callback was not linked to the reconciled term", providerOrder, err)
 	}
 	charge.OrderNo, charge.Term, charge.PeriodEnd = "duk-renewal-term", "2", "2027-02-10 08:00:00"
 	for range 2 {

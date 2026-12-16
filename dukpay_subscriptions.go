@@ -194,7 +194,25 @@ func (a *app) applyDukPaySubscriptionCharge(ctx context.Context, charge dukPaySu
 	} else if n == 0 {
 		var saved string
 		err := tx.QueryRowContext(ctx, "SELECT provider_order FROM dukpay_subscription_charges WHERE order_id=$1 AND term_no=$2", initialID, term).Scan(&saved)
-		if err != nil || saved != dukPayScopedID(test, charge.OrderNo) {
+		currentProviderOrder := dukPayScopedID(test, charge.OrderNo)
+		if err == nil && saved != currentProviderOrder && strings.HasPrefix(saved, "reconcile:") && !strings.HasPrefix(currentProviderOrder, "reconcile:") {
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE dukpay_subscription_charges SET provider_order=$3 WHERE order_id=$1 AND term_no=$2 AND provider_order=$4`, initialID, term, currentProviderOrder, saved)
+			if err == nil {
+				var updated int64
+				updated, err = result.RowsAffected()
+				if err == nil && updated == 1 {
+					return tx.Commit()
+				}
+			}
+		}
+		if err == nil && saved != currentProviderOrder && strings.HasPrefix(currentProviderOrder, "reconcile:") && !strings.HasPrefix(saved, "reconcile:") {
+			// The signed provider query and the verified callback can race. Once
+			// the callback has recorded the real DukPay order number, the query's
+			// synthetic reference is already covered by that committed term.
+			return tx.Commit()
+		}
+		if err != nil || saved != currentProviderOrder {
 			return errors.New("DukPay subscription term already recorded with a different order")
 		}
 		return tx.Commit()
