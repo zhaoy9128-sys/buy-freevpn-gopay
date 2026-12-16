@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,7 +139,12 @@ func (a *app) runDukPaySubscriptionChecks() {
 		WHERE d.order_id=n.order_id RETURNING d.order_id,n.test_mode`, a.prefix == "").Scan(&orderID, &test)
 		if err == nil {
 			if reconcileErr := a.reconcileDukPaySubscription(ctx, orderID, test); reconcileErr != nil {
-				_, _ = a.db.ExecContext(ctx, `UPDATE dukpay_subscriptions SET last_result='DukPay subscription status could not be confirmed',next_check=now()+interval '60 seconds' WHERE order_id=$1`, orderID)
+				detail := reconcileErr.Error()
+				if len(detail) > 200 {
+					detail = detail[:200]
+				}
+				log.Printf("DukPay subscription order %d status query failed: %v", orderID, reconcileErr)
+				_, _ = a.db.ExecContext(ctx, `UPDATE dukpay_subscriptions SET last_result=$2,next_check=now()+interval '60 seconds' WHERE order_id=$1`, orderID, detail)
 			}
 		}
 		cancel()
