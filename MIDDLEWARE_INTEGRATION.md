@@ -36,6 +36,31 @@
 {"test_mode":true,"allow_test_entitlements":true}
 ```
 
+## 当前简版付款请求与回调
+
+支付页使用浏览器 GET 打开直达链接，不需要单独 POST 创建订单接口。网站订阅只需以下参数：
+
+```text
+https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
+
+测试环境把路径换成 `/go-pay/checkout/`。Stripe 将 `payment_method` 设为 `stripe`。单次付款设 `subscribe=0` 并传商品价格。订阅设 `subscribe=1`，并传后台同步的 `scheme_id` 和套餐每期原价。`amount`、`currency` 会按后台商品/套餐校验。
+
+只需邮箱作为用户标识。网站用户传实际邮箱。App 没有账户邮箱时传 `deviceId@apple.com`，支付站从该邮箱识别设备并把 `tracking.device_id` 填入中台订单通知。`source`、`device_id`、`middleware_trade_no` 无需传。
+
+支付渠道确认扣款后，支付站 POST 通知中台：
+
+```http
+POST {GOPAY_V3_ORIGIN}/api/v3/application/woocommerce/order/paid
+X-App-Id: {GOPAY_V3_APP_ID}
+X-App-Token: {GOPAY_V3_TOKEN}
+Content-Type: application/json
+```
+
+单次付款、订阅首期和每次续费均走这个通知。重点字段包括 `order.order_id`、`order.billing_email`、`order.checkout_source`、`order.payment_method`、`order.is_subscription`、`order.is_renewal`、`order.subscription_id`，以及 `tracking.device_id` 和 `items[].product_key`、`items[].scheme_id`。App 邮箱示例为 `device-123@apple.com`，对应 `tracking.device_id` 为 `device-123`。中台处理成功返回 HTTP 2xx，并在响应中返回 `data.processed: true` 或 `data.duplicate: true`。
+
+官网自己的付款结果 callback 也保留。它与中台 V3 通知是两条独立通知。要触发官网 callback，链接还需附加已在支付后台登记的 `return_origin=https%3A%2F%2F{官网域名}`。不传 `return_origin` 时，支付站只向中台发送 V3 订单通知。官网 callback 使用该站配置的 `Authorization: Bearer {网站Token}` 和 `X-GoxVPN-Idempotency-Key`，官网返回 HTTP 2xx 且 `success: true` 即确认收到。
+
 ## 1. 接口清单
 
 | 方向 | 接口 | 用途 | 当前状态 |
@@ -422,7 +447,7 @@ Content-Type: application/json
 
 ## 7. 网站付款回传
 
-网站付款回调不是中台 V3 订单接口。只有 `source=web` 且购买链接包含已白名单配置的 `return_origin` 时，支付站才会调用对应官网的 HTTPS callback。
+网站付款回调不是中台 V3 订单接口。网站来源订单包含已登记的 `return_origin` 时，支付站会调用对应官网的 HTTPS callback。简版链接不传该可选参数时，只向中台发送 V3 订单通知。
 
 请求使用该官网配置的 `Authorization: Bearer {网站Token}`，并带 `X-GoxVPN-Idempotency-Key`。请求含 `idempotency_key`、`return_origin`、`checkout_id`、`user.userid`、`user.email` 和已付款 `order`。官网成功响应为 HTTP 2xx 且 `success: true`。
 
