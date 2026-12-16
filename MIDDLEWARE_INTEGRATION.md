@@ -1,188 +1,237 @@
-# 支付站与中台接口对接说明
+# 支付站、App、网站与中台开发对接说明
 
-本文说明支付站 `https://buy.freevpn.fyi` 与中台之间的商品、付款、续费和用户注册接口。商品映射统一使用商品 `slug`，不使用支付站内部数字商品 ID。
+本文依据当前源码整理，更新于 2026-12-16。支付站域名为 `https://buy.freevpn.fyi`。支付站校验后台商品价格、创建订单并跳转收银台，渠道确认扣款后异步向中台发送通知。
 
-## 沙盒测试权益开关（2026-12-07 新增）
+## 开发需要修改的地方
 
-取消订阅兼容说明：已通过登录校验的设备取消请求，也可以匹配历史 `source=web`、`device_id` 为空且账单邮箱等于 `{device_id}@apple.com` 的订单。若订单有其他明确设备 ID，不使用邮箱覆盖。不传 `subscription_id` 时取消当前支付环境下该用户全部有效订阅的后续自动续费（包括不同商品），本期权益保留。传 ID 时仅取消指定订阅。
+1. App 和网站按商品、套餐、环境选择后台同步的完整链接，运行时只替换邮箱，点击后直接导航到渠道收银台。
+2. App 继续使用现有 `deviceId@apple.com` 账户邮箱，中台按 `billing_email` 和 `tracking.device_id` 找到对应账户。
+3. 中台接收商品快照、已付款订单、订阅状态三个 V3 通知，分别按版本、订单号、状态事件 ID 去重。
+4. 中台付款处理同时支持 `stripe` 和 `dukpay`，记录实际 USD/RUB 金额，首期和续费关联同一 `subscription_id`。
+5. 取消自动续费时校验当前登录用户，按返回的到期时间保留本期权益，允许用原请求标识重试。
+6. 网站若要自己的 callback，登记官网 Origin、地址和 Token，并在链接附加 `return_origin`。只接中台 V3 时使用简版链接。
+7. 备用后端 API 继续使用独立客户端凭据，参数、回调确认和查询范围见第 12 至 15 节。
 
-### 批量取消与防重复订阅（2026-12-07 更新）
+## 1. 环境和用户身份
 
-原设备或邮箱请求不变，无需新增参数。不传订阅 ID 的成功响应为：
-```json
-{"success":true,"data":{"processed":true,"duplicate":false,"request_id":"example-batch-request","scope":"all","total":2,"succeeded":2,"failed":0,"cancel_at_period_end":true,"subscriptions":[{"subscription_id":10000021,"processed":true,"duplicate":false,"status":"active","cancel_at_period_end":true,"effective_at":"2026-12-14T08:00:00Z"},{"subscription_id":10000022,"processed":true,"duplicate":false,"status":"active","cancel_at_period_end":true,"effective_at":"2026-12-14T08:00:00Z"}]}}
-```
-部分失败返回 HTTP 502，`success=false`、`data.processed=false`，逐笔结果在 `data.subscriptions`，失败项有 `error`。请保存并复用返回的 `request_id` 重试；目标集合固定，不会取消该请求后新增的订阅。每笔取消成功后分别发送订阅状态通知给中台。不再因匹配多笔返回 409；409 仍用于请求标识归属冲突。
+| 用途 | 正式环境 | 沙盒环境 |
+| --- | --- | --- |
+| 商品直达链接 | `https://buy.freevpn.fyi/checkout/` | `https://buy.freevpn.fyi/go-pay/checkout/` |
+| 中台取消入口 | `https://buy.freevpn.fyi/api/v3/application/woocommerce/subscription/cancel` | `https://buy.freevpn.fyi/go-pay/api/v3/application/woocommerce/subscription/cancel` |
+| 备用后端 API | `https://buy.freevpn.fyi/api/v1/` | `https://buy.freevpn.fyi/go-pay/api/v1/` |
 
-同一邮箱或设备、同一商品、同一环境不允许重复购买有效订阅，且进行中的付款也会拦截，返回 HTTP 409。不同商品、单次付款、不同环境不受此规则影响。已设为期末取消但仍有效的订阅继续拦截，实际结束后可重新订阅。此规则不自动取消升级前已有重复订阅。
+直达商品链接按路径固定环境。后台切换环境会改变商品链接弹窗的默认选择，已经发出的直达链接继续使用路径对应的环境。
 
-支付后台 → 支付设置 → 沙盒测试权益，默认关闭。该开关仅对保存后新创建的沙盒订单生效；订单创建时保存设置，后续重试、续费及订阅状态通知沿用首期设置。旧订单不自动补推。关闭全局开关不会撤销已创建测试订阅的权益；请另外取消该订阅。
+备用后端 API 的主路径新订单使用后台当前的 API 环境，`/go-pay/api/v1/` 固定沙盒。返回的 `test_mode` 是实际订单环境，相同 `request_id` 重试沿用首笔订单的环境。
 
-- 已付款通知新增 `order.allow_test_entitlements`（布尔值）。
-- 订阅状态通知新增根级 `allow_test_entitlements`（布尔值）。
-- 开启时，沙盒仍保持 `test_mode: true`，并额外带 `allow_test_entitlements: true`。
-- 关闭时，`allow_test_entitlements: false`，只记录沙盒订单，不开通权益。
-- 正式订单始终传 `allow_test_entitlements: false`，中台按原正式流程处理。
-- 中台必须配合识别：只有测试订单且显式允许测试权益时，才按约定对专门测试账号执行开通、续期、取消自动续费的测试流程；缺少该字段按 false 处理。不得改变其他正式用户的权益。
-- 沙盒 App 自动注册、外部官网回调及沙盒退款隔离仍保持原规则。测试用户需预先存在；本开关不解决陌生 Web 邮箱注册。
-- 推送成功仅代表中台确认接收，不能据此声称测试套餐已开通，需核对中台用户和权益。
+简版链接只用 `email` 关联用户。
 
-付款通知字段示例：
-```json
-{"order":{"test_mode":true,"allow_test_entitlements":true}}
-```
-订阅状态字段示例：
-```json
-{"test_mode":true,"allow_test_entitlements":true}
-```
+- 网站用户传实际邮箱。
+- App 使用现有设备账户邮箱 `{deviceId}@apple.com`。例如 `device-123@apple.com`，支付站记录 App 来源，并在中台通知中填入 `tracking.device_id="device-123"`。
+- 设备 ID 转为小写，支持字母、数字、点、下划线、连字符，最长 64 个字符。符合规则的 `@apple.com` 邮箱会被视为设备账户别名。
+- 邮箱用于账户关联，取消订阅另需中台服务端鉴权或用户登录凭据。
+- 设备别名用于关联 App 账户，需要收信时使用用户实际可收信地址。
 
-## 当前简版付款请求与回调
+前端通过浏览器导航打开付款链接，接收 HTTP 303 并打开完整 `Location`。付款链接不要自动预取。
 
-支付页使用浏览器 GET 打开直达链接，不需要单独 POST 创建订单接口。网站订阅只需以下参数：
+## 2. Stripe 商品付款和订阅
 
-```text
-https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
-```
+### 请求参数
 
-测试环境把路径换成 `/go-pay/checkout/`。Stripe 将 `payment_method` 设为 `stripe`。单次付款设 `subscribe=0` 并传商品价格。订阅设 `subscribe=1`，并传后台同步的 `scheme_id` 和套餐每期原价。`amount`、`currency` 会按后台商品/套餐校验。
+| 参数 | 单次付款 | 自动续订 |
+| --- | --- | --- |
+| `product` | 商品 slug | 商品 slug |
+| `email` | 用户邮箱或 App 设备邮箱，值需 URL 编码 | 同左 |
+| `amount` | 商品单买原价 | 套餐每期原价 |
+| `currency` | 后台商品币种，例如 `USD` | 同左 |
+| `payment_method` | `stripe` | `stripe` |
+| `subscribe` | `0` 或省略 | `1` |
+| `scheme_id` | 省略 | 后台套餐实际编码，只有一个套餐时可省略 |
 
-只需邮箱作为用户标识。网站用户传实际邮箱。App 没有账户邮箱时传 `deviceId@apple.com`，支付站从该邮箱识别设备并把 `tracking.device_id` 填入中台订单通知。`source`、`device_id`、`middleware_trade_no` 无需传。
+`amount` 最多两位小数，必须匹配后台商品或所选套餐原价。Stripe 首期优惠由支付站按套餐配置计算，链接仍传原价。
 
-支付渠道确认扣款后，支付站 POST 通知中台：
+### 沙盒单次付款
 
 ```http
-POST {GOPAY_V3_ORIGIN}/api/v3/application/woocommerce/order/paid
-X-App-Id: {GOPAY_V3_APP_ID}
-X-App-Token: {GOPAY_V3_TOKEN}
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=test%40example.com&subscribe=0&amount=4.99&currency=USD&payment_method=stripe
+```
+
+### 沙盒季付订阅
+
+```http
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=test%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+```
+
+### 正式单次付款
+
+```http
+GET https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=0&amount=4.99&currency=USD&payment_method=stripe
+```
+
+### 正式季付订阅
+
+```http
+GET https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+```
+
+### App 沙盒订阅
+
+```http
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=device-123%40apple.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+```
+
+成功响应是跳转，实际收银台 URL 由 Stripe 生成。
+
+```http
+HTTP/1.1 303 See Other
+Location: https://checkout.stripe.com/...
+```
+
+单次订单使用 `mode=payment`，订阅订单使用 `mode=subscription`。支付站通过已验签的渠道事件确认付款，并向中台排队推送。
+
+## 3. YooMoney 商品付款和订阅
+
+参数与上一节相同，`payment_method=yoomoney`。支付站内部使用 DukPay 接入，回传中台的 `payment_method` 为 `dukpay`。
+
+USD 商品在链接中传后台原 USD 价格，支付站按俄罗斯央行 USD/RUB 报价换算成 RUB。报价最多缓存 30 分钟。收银台、订单记录和付款通知使用实际 RUB 金额。后台为 RUB 的商品直接使用 RUB 原价。
+
+YooMoney 订阅通过创建账户和创建订阅取得授权链接。首期与后续每期按相同 RUB 金额扣款，Stripe 套餐的首期百分比优惠不应用到 YooMoney 固定金额订阅。
+
+### 沙盒单次付款
+
+```http
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=test%40example.com&subscribe=0&amount=4.99&currency=USD&payment_method=yoomoney
+```
+
+### 沙盒季付订阅
+
+```http
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=test%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
+
+### 正式单次付款
+
+```http
+GET https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=0&amount=4.99&currency=USD&payment_method=yoomoney
+```
+
+### 正式季付订阅
+
+```http
+GET https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
+
+### App 沙盒订阅
+
+```http
+GET https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=device-123%40apple.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```
+
+```http
+HTTP/1.1 303 See Other
+Location: https://yoomoney.ru/...
+```
+
+进入授权页后仍需等待实际扣款确认。渠道失败或创建结果暂不明确可能返回 502，需保持原请求重试，并检查支付日志。
+
+## 4. 周期、订单号和重复打开
+
+中台从商品同步结果读取实际 `scheme_id`，不能跨商品猜测编码。
+
+| 周期 | 套餐 `period` / API `interval` | 套餐 `interval` / API `interval_count` |
+| --- | --- | --- |
+| 周 | `week` | `1` |
+| 月 | `month` | `1` |
+| 季 | `month` | `3` |
+| 半年 | `month` | `6` |
+| 年 | `year` | `1` |
+
+同一身份、商品、套餐、环境、渠道及来源关联条件相同的待付款订阅复用原订单和报价，更换浏览器也能恢复。更换套餐会创建该套餐自己的待付款订单。失败订单在用户重新打开链接时创建新的待付款订单。Stripe 收银台过期后请求新会话，临时失败后沿用同一替换幂等键重试。
+
+有效订阅优先检查，当前已付周期尚未结束时阻止再次创建该商品订阅。不同渠道可能各有已打开的待付款收银台，创建保护不会自动关闭这些渠道页面，业务端应一次引导完成一个渠道付款。
+
+| 编号 | 用途 |
+| --- | --- |
+| `product_key` / `product_slug` | 商品映射 |
+| `scheme_id` | 商品下的具体套餐 |
+| `order_id` | 每笔付款的支付站编号，续费每期有新编号 |
+| `subscription_id` | 同一订阅跨期共用的支付站编号，首期确认后建立 |
+| `request_id` | 备用 API 请求或取消操作的幂等标识 |
+| `transaction_id` | 渠道交易编号 |
+
+简版链接无需 `source`、`device_id`、`userid`、`middleware_trade_no`。`middleware_trade_no` 不作为支付站关联字段保存。
+
+网站可选传 `checkout_id` 保存自己的订单号，它会在官网 callback 中返回。该值最长 128 字符，字母数字开头，可含点、下划线、冒号、@、连字符。它不属于简版必填参数。
+
+## 5. 商品和套餐同步到中台
+
+后台新增、保存商品或套餐后异步推送完整快照。中台实现下列接口。中台域名以双方实际服务端配置为准。
+
+```http
+POST https://pupu.apptilaus.com/api/v3/application/woocommerce/product/sync
 Content-Type: application/json
-```
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
+Idempotency-Key: https://buy.freevpn.fyi/shadowgo-pro/12
 
-单次付款、订阅首期和每次续费均走这个通知。重点字段包括 `order.order_id`、`order.billing_email`、`order.checkout_source`、`order.payment_method`、`order.is_subscription`、`order.is_renewal`、`order.subscription_id`，以及 `tracking.device_id` 和 `items[].product_key`、`items[].scheme_id`。App 邮箱示例为 `device-123@apple.com`，对应 `tracking.device_id` 为 `device-123`。中台处理成功返回 HTTP 2xx，并在响应中返回 `data.processed: true` 或 `data.duplicate: true`。
-
-官网自己的付款结果 callback 也保留。它与中台 V3 通知是两条独立通知。要触发官网 callback，链接还需附加已在支付后台登记的 `return_origin=https%3A%2F%2F{官网域名}`。不传 `return_origin` 时，支付站只向中台发送 V3 订单通知。官网 callback 使用该站配置的 `Authorization: Bearer {网站Token}` 和 `X-GoxVPN-Idempotency-Key`，官网返回 HTTP 2xx 且 `success: true` 即确认收到。
-
-## 1. 接口清单
-
-| 方向 | 接口 | 用途 | 当前状态 |
-| --- | --- | --- | --- |
-| 支付站 → 中台 | `POST /api/v3/application/woocommerce/product/sync` | 新增或更新商品、套餐、图片和付款链接 | 支付站代码已接入，中台需要实现 |
-| 支付站 → 中台 | `POST /api/v3/application/woocommerce/order/paid` | 首次付款和每期订阅续费通知 | 已有，沿用 |
-| 中台 → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 已登录用户请求取消自己的订阅 | 支付站新增 |
-| App → 支付站 | `POST /api/v3/application/woocommerce/subscription/cancel` | 用户登录凭证核验后关闭自动续费 | App 直接调用 |
-| 支付站 → 中台 | `POST /api/v3/application/woocommerce/subscription/status` | 渠道确认取消或订阅状态变化后通知 | 中台需要新增 |
-| 支付站 → 中台 | `POST /api/v1/passport/auth/register` | App 设备账号注册 | 已有，正式环境 App 付款后异步调用 |
-| 支付站 → 外部官网 | 每个白名单官网配置的 HTTPS 回调地址 | 网站付款后回传用户和订单 | 独立于中台接口，按官网配置调用 |
-| Stripe → 支付站 | `POST /stripe/webhook` | Stripe 确认付款、续费和订阅状态 | 支付站接收，不能由浏览器回跳代替 |
-
-商品、付款订单和订阅状态这三个支付站到中台的 V3 接口使用同一个 `GOPAY_V3_ORIGIN`、`GOPAY_V3_APP_ID` 和 `GOPAY_V3_TOKEN` 配置。中台到支付站的取消接口也使用相同的 App ID/Token 请求头。请求头如下。
-
-```http
-X-App-Id: {APP_ID}
-X-App-Token: {APP_TOKEN}
-Content-Type: application/json
-```
-
-密钥只在服务端配置，不放在购买链接、浏览器或请求 JSON 里。
-
-取消接口由中台服务端调用支付站，使用相同的 `X-App-Id`、`X-App-Token`。用户的 App 或浏览器不能直接拿这个 Token 调用。
-
-## 2. 商品和套餐同步
-
-### 接口
-
-```http
-POST /api/v3/application/woocommerce/product/sync
-```
-
-支付后台每次保存商品或套餐，都会把该商品的完整最新快照放入同步队列。中台根据 `site.url + product.product_key` 执行新增或更新。商品下架通过 `active: false` 同步，不删除历史数据。
-
-`product_key` 等于 `slug`，例如 `goxvpn-vip-week`。改 Slug 时请求中的 `aliases` 会包含旧 Slug，中台应将旧 Slug 继续指向同一个商品。
-
-金额统一用最小货币单位的整数。USD 2.99 使用 `299`。`catalog_version` 按商品递增。重复收到同一版本时返回重复成功，旧版本不能覆盖新版本。
-
-### 请求示例
-
-```json
 {
   "event": "woocommerce_product_upsert",
-  "catalog_version": 2,
-  "updated_at": "2026-12-03T12:00:00Z",
-  "site": {
-    "name": "Buy VPN",
-    "url": "https://buy.freevpn.fyi"
-  },
+  "catalog_version": 12,
+  "updated_at": "2026-12-16T02:00:00Z",
+  "site": {"name": "Buy VPN", "url": "https://buy.freevpn.fyi"},
   "product": {
-    "product_key": "goxvpn-vip-week",
-    "slug": "goxvpn-vip-week",
-    "name": "GOXVPN VIP",
-    "image_url": "https://buy.freevpn.fyi/media/products/example.jpg",
+    "product_key": "shadowgo-pro",
+    "slug": "shadowgo-pro",
+    "name": "ShadowGo Pro",
+    "image_url": "",
     "currency": "USD",
     "active": true,
-    "one_time": {
-      "enabled": true,
-      "amount_minor": 299
-    },
+    "one_time": {"enabled": true, "amount_minor": 499},
     "payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_web": "https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email={email}&subscribe=0&amount=4.99&currency=USD&payment_method=stripe",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email={email}&subscribe=0&amount=4.99&currency=USD&payment_method=yoomoney",
       "one_time_app": "",
-      "one_time_yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
       "one_time_yoomoney_app": ""
     },
     "test_payment_links": {
-      "one_time_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=stripe",
+      "one_time_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email={email}&subscribe=0&amount=4.99&currency=USD&payment_method=stripe",
+      "one_time_yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email={email}&subscribe=0&amount=4.99&currency=USD&payment_method=yoomoney",
       "one_time_app": "",
-      "one_time_yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=0&amount=2.99&currency=USD&payment_method=yoomoney",
       "one_time_yoomoney_app": ""
     },
-    "plans": [
-      {
-        "scheme_id": "week_1",
-        "period": "week",
-        "interval": 1,
-        "amount_minor": 299,
-        "first_payment_amount_minor": 209,
-        "first_discount_percent": 30,
-        "active": true,
-        "payment_links": {
-          "web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "app": "",
-          "yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=yoomoney",
-          "yoomoney_app": ""
-        },
-        "test_payment_links": {
-          "web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=stripe",
-          "app": "",
-          "yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=goxvpn-vip-week&email={email}&subscribe=1&scheme_id=week_1&amount=2.99&currency=USD&payment_method=yoomoney",
-          "yoomoney_app": ""
-        }
+    "plans": [{
+      "scheme_id": "month_3",
+      "period": "month",
+      "interval": 3,
+      "amount_minor": 1347,
+      "first_payment_amount_minor": 1347,
+      "first_discount_percent": 0,
+      "active": true,
+      "payment_links": {
+        "web": "https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email={email}&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe",
+        "yoomoney_web": "https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email={email}&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney",
+        "app": "",
+        "yoomoney_app": ""
+      },
+      "test_payment_links": {
+        "web": "https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email={email}&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe",
+        "yoomoney_web": "https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email={email}&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney",
+        "app": "",
+        "yoomoney_app": ""
       }
-    ],
-    "aliases": ["old-goxvpn-vip-week"]
+    }],
+    "aliases": []
   }
 }
 ```
 
-### 直达收银台
+示例只展示一个套餐，真实 `plans` 包含全部启用和停用套餐。中台按 `site.url + product_key` 更新商品，按 `scheme_id` 更新套餐，按 `catalog_version` 防止旧快照覆盖新快照。`aliases` 用于旧 slug 映射。移除的套餐应停止售卖，历史订单保留。
 
-中台保存 `payment_links` 正式链接和 `test_payment_links` 沙盒链接，网站按环境取用。订阅从 `product.plans[]` 读取对应周期的 `web`（Stripe）或 `yoomoney_web`（YooMoney）。测试、正式链接路径已分别固定。
+`amount_minor` 是最小货币单位整数，`1347` 对应 USD 13.47。链接中的 `amount` 为主货币单位小数。`first_payment_amount_minor` 是 Stripe 首期优惠价。
 
-链接只需这些参数：
+正式读取 `payment_links`，沙盒读取 `test_payment_links`，替换 `{email}` 时仅对邮箱值做 URL 编码。App 同样读取 `web` 或 `yoomoney_web`，传设备账户邮箱。空链接和停用项不展示。
 
-| 参数 | 说明 |
-| --- | --- |
-| `product` | 商品 slug |
-| `email` | 当前用户邮箱，URL 编码 |
-| `subscribe` | `1` 为订阅，`0` 为单次 |
-| `scheme_id` | 订阅周期编码，按商品同步值填写 |
-| `amount` | 商品或套餐的每期原价 |
-| `currency` | 商品币种，例如 `USD` |
-| `payment_method` | `stripe` 或 `yoomoney` |
-
-不需要传 `source`。网站链接默认按网站订单处理。App 没有账户邮箱时，将 `email` 填为 `{device_id}@apple.com`，支付站会识别此格式并把设备 ID 传入中台订单追踪，因此也无需单独传 `device_id`。订阅链接带 `subscribe=1` 和套餐 `scheme_id`，单次链接带 `subscribe=0`。打开完整链接后，支付站直接跳转选定渠道。金额必须与后台商品价格相同。重复打开同渠道的待付款链接会复用原订单和收银台。无需 `middleware_trade_no`。
-
-Stripe 首期金额按套餐优惠计算，后续按套餐原价续费。YooMoney 将套餐原价按下单汇率换成 RUB，每期按相同金额扣款。付款确认、续费通知和期末取消继续使用 V3 订单及订阅接口。
-
-### 成功响应
+成功响应使用 HTTP 200。
 
 ```json
 {
@@ -190,162 +239,138 @@ Stripe 首期金额按套餐优惠计算，后续按套餐原价续费。YooMone
   "data": {
     "processed": true,
     "duplicate": false,
-    "product_key": "goxvpn-vip-week",
-    "catalog_version": 2
+    "product_key": "shadowgo-pro",
+    "catalog_version": 12
   }
 }
 ```
 
-中台重复接收时可以返回 `duplicate: true`。支付站用 `Idempotency-Key` 请求头标识同步版本，格式为 `{site.url}/{product_key}/{catalog_version}`。网络错误或非 2xx 会自动重试。后台商品列表会显示同步状态、版本、尝试次数和最后结果，失败可手动重试。已有商品在升级时会自动排入首次同步。
+重复版本可返回 `data.duplicate=true`。支付站检查 `data.processed` 或 `data.duplicate`，如返回 `product_key` 则必须与请求相同。
 
-## 3. 付款和订阅续费通知
+## 6. 首次付款和每期续费通知中台
 
-### 接口
+单次付款、订阅首期、每期续费共用下列接口。支付站验证渠道扣款成功后异步发送。
 
 ```http
-POST /api/v3/application/woocommerce/order/paid
-```
+POST https://pupu.apptilaus.com/api/v3/application/woocommerce/order/paid
+Content-Type: application/json
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
 
-渠道确认扣款后，支付站异步调用该接口。单次付款、订阅首期和每期续费共用此接口。支付站不会等待中台处理完才向用户显示付款成功页。
-
-示例字段如下，未使用的订阅字段按实际订单发送。
-
-```json
 {
   "event": "woocommerce_order_paid",
-  "time": "2026-12-03 12:00:00",
-  "site": {
-    "name": "Buy VPN",
-    "url": "https://buy.freevpn.fyi/"
-  },
+  "time": "2026-12-16 02:10:00",
+  "trigger": "completed",
+  "site": {"name": "Buy VPN", "url": "https://buy.freevpn.fyi/"},
   "order": {
-    "order_id": 10000045,
-    "order_number": "10000045",
+    "order_id": 10000500,
+    "order_number": "10000500",
     "status": "completed",
     "currency": "USD",
-    "total": "2.09",
+    "total": "13.47",
     "transaction_id": "pi_example",
     "purchase_type": "subscription",
     "is_subscription": true,
     "is_renewal": false,
-    "subscription_id": 10000003,
-    "date_paid": "2026-12-03 12:00:00",
+    "subscription_id": 10000100,
+    "date_paid": "2026-12-16 02:10:00",
     "test_mode": false,
+    "allow_test_entitlements": false,
+    "recurring_total": "13.47",
     "product_mapping": "product_slug",
     "checkout_source": "web",
-    "billing_email": "user@example.com",
+    "billing_email": "buyer@example.com",
     "payment_method": "stripe",
     "payment_method_title": "Stripe",
-    "customer_id": 0,
-    "recurring_total": "2.99",
-    "first_discount_percent": 30,
-    "discount_total": "0.90"
+    "customer_id": 0
   },
   "tracking": {
     "custom_tg_id": "",
     "device_id": "",
-    "middleware_user_id": "12345",
-    "userid": "12345",
+    "middleware_user_id": "",
+    "userid": "",
     "_vpn_sync_done": "no"
   },
-  "items": [
-    {
-      "product_slug": "goxvpn-vip-week",
-      "product_key": "goxvpn-vip-week",
-      "name": "GOXVPN VIP",
-      "variation_slug": "",
-      "quantity": 1,
-      "total": "2.09",
-      "product_id": 68,
-      "variation_id": 0,
-      "purchase_type": "subscription",
-      "is_subscription": true,
-      "billing": "Every 1 week",
-      "billing_period": "week",
-      "billing_interval": 1,
-      "scheme_id": "week_1",
-      "sku": ""
-    }
-  ],
-  "trigger": "completed"
+  "items": [{
+    "product_slug": "shadowgo-pro",
+    "product_key": "shadowgo-pro",
+    "product_id": 1339,
+    "variation_id": 0,
+    "name": "ShadowGo Pro",
+    "variation_slug": "",
+    "quantity": 1,
+    "total": "13.47",
+    "sku": "pro13.47",
+    "purchase_type": "subscription",
+    "is_subscription": true,
+    "billing": "Every 3 months",
+    "billing_period": "month",
+    "billing_interval": 3,
+    "scheme_id": "month_3"
+  }]
 }
 ```
 
-订单映射必须用 `items[].product_key` 或 `product_slug`。请求里的 `items[].product_id` 是支付站内部数字 ID，仅供追踪，不能用作商品映射键。
+`product_id` 为支付站内部编号，中台以 `product_key` / `product_slug` 和 `scheme_id` 映射商品套餐。`sku` 来自后台可选套餐商品编码，可能为空。
 
-网站付款时 `billing_email` 是用户填写或传入的邮箱。App 付款时，如果未提供邮箱，支付站会用 `{device_id}@apple.com` 作为账单邮箱，并在 `tracking.device_id` 传真实设备 ID。
+| 场景 | 字段差异 |
+| --- | --- |
+| App | `checkout_source="app"`、`billing_email="device-123@apple.com"`、`tracking.device_id="device-123"` |
+| YooMoney | `payment_method="dukpay"`、`payment_method_title="DukPay"`、`currency="RUB"`，`total` 为实付 RUB |
+| 续费 | 新 `order_id` 和交易号，沿用 `subscription_id`，`is_renewal=true` |
+| 单次 | `purchase_type="one_time"`、`is_subscription=false`、`is_renewal=false`、`subscription_id=0`，周期字段为空或 0 |
+| Stripe 首期优惠 | 包含 `first_discount_percent`、`discount_total`，`total` 为首期实付，`recurring_total` 为续费金额 |
 
-订阅续费每期使用新的 `order_id`，`subscription_id` 保持不变。请按 `site.url + order.order_id` 幂等去重，不要只按 `subscription_id` 去重。失败重试会再次发送同一订单号。
+中台以站点、订单环境和 `order_id` 去重，站点 URL 的末尾斜杠需统一规范化。重复通知不重复发放权益。付款日期 `time`、`date_paid` 使用 UTC，展示北京时间时加 8 小时。
 
-沙盒订单也发到此接口，`order.test_mode` 为 `true`。默认仅记录沙盒通知；只有 `order.allow_test_entitlements=true` 时，才允许按上述开关约定给专门测试账号开通测试权益。正式订单的 `test_mode` 为 `false`。
-
-### 中台成功响应
+成功持久化订单并完成中台业务处理后返回 HTTP 2xx。
 
 ```json
 {
   "success": true,
-  "data": {
-    "processed": true,
-    "duplicate": false,
-    "local_order_id": 12345
-  }
+  "data": {"processed": true, "duplicate": false, "local_order_id": 88001}
 }
 ```
 
-重复订单可返回 `duplicate: true`。支付站要求 HTTP 2xx 且 `data.processed` 或 `data.duplicate` 为 `true` 才记录推送成功。中台返回的 `local_order_id` 用于后台日志显示，可不返回，但建议返回以便排查。
+重复通知可返回 `data.duplicate=true`。只有 `{"success":true}` 不满足 V3 确认条件。`local_order_id` 可选，返回后可用于支付日志排查。
 
-## 4. 用户取消订阅
+新网站邮箱的账户创建由中台业务处理。App 设备注册和订单通知是独立任务，可能先收到订单，中台需支持重试或先持久化再关联账户。
 
-用户在已登录的 App 账户页面点击“取消订阅”后，App 可以直接请求支付站，携带当前用户的登录凭证。支付站通过中台现有的 `/api/v3/user/profile` 验证用户身份和请求中的邮箱或设备 ID，然后按原渠道关闭续费。客户端使用用户登录凭证，服务端 `X-App-Token` 留在中台。
+## 7. 中台按邮箱取消自动续费
 
-### App 直接请求支付站
+中台后端确认登录用户身份后调用。关闭后续扣款，本期权益保留到有效期结束。
+
+### 正式主路径
 
 ```http
 POST https://buy.freevpn.fyi/api/v3/application/woocommerce/subscription/cancel
-Authorization: {登录接口返回的 auth_data，与查询用户资料的请求头相同}
 Content-Type: application/json
-```
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
 
-```json
 {
-  "user": {"device_id": "device-abc123"}
+  "request_id": "cancel-20261216-001",
+  "user": {"email": "buyer@example.com"}
 }
 ```
 
-邮箱账户使用 `"user": {"email": "buyer@example.com"}`。App 可以省略 `request_id`，由支付站自动生成并在响应中返回。设备账户的中台资料需要有对应的 `device_id`，或账户邮箱为 `{device_id}@apple.com`。邮箱、设备 ID、可选的用户 ID 都必须匹配登录用户。无效或过期登录返回 401，身份不符返回 403，身份验证服务暂不可用返回 503。不传订阅 ID 时批量取消匹配的全部有效订阅，响应格式见本文“批量取消与防重复订阅”。重试请复用响应中的 `request_id`，固定最初的目标集合。
-
-### 中台调用支付站
+### 沙盒路径
 
 ```http
-POST /api/v3/application/woocommerce/subscription/cancel
-X-App-Id: {APP_ID}
-X-App-Token: {APP_TOKEN}
+POST https://buy.freevpn.fyi/go-pay/api/v3/application/woocommerce/subscription/cancel
 Content-Type: application/json
-```
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
 
-请求示例：
-
-```json
 {
-  "request_id": "cancel-req-20261204-1001",
-  "subscription_id": 10000003,
-  "user": {
-    "userid": "12345",
-    "email": "user@example.com",
-    "device_id": ""
-  }
+  "request_id": "cancel-test-20261216-001",
+  "user": {"email": "device-123@apple.com"}
 }
 ```
 
-`subscription_id` 是付款通知中的支付站本地订阅 ID。中台必须从当前登录会话取得用户信息，再由服务端发起请求。传入订阅 ID 时，`userid`、邮箱、设备 ID 至少传一个。支付站会核对该订阅确实属于所传用户，然后才请求相应渠道。
+不传 `subscription_id` 时，取消该环境下该用户全部匹配的有效订阅，包括不同商品。`/go-pay/` 固定沙盒，主路径的批量查询按后台当前支付环境选择。`request_id` 可省略，服务端会生成并返回。重试复用该值，目标集合固定为首次选中的订阅。
 
-也可以省略 `subscription_id`，并在 `user` 中传入付款邮箱 `email` 或设备 ID `device_id`。支付站取消当前支付环境匹配的全部有效订阅的后续自动扣款，本期权益保留。相同 `request_id` 的重试继续操作最初选中的目标集合。传入订阅 ID 时仅取消指定一笔。
-
-App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登录态绑定的 `device_id`。网站用户传登录态中的 `userid`，建议同时传邮箱用于匹配历史订单。不能接受用户在客户端自行填写的其他账号 ID。
-
-取消默认在当前已付费周期结束时生效，当前权益保留到周期结束，不自动退款。相同订阅重复请求会返回当前状态，不会重复取消或退款。`request_id` 用于中台记录用户操作和排查请求，Stripe 侧也会对同一订阅取消请求执行幂等处理。
-
-成功响应：
+单笔批量取消的成功响应如下，多笔结果在同一个数组内返回。
 
 ```json
 {
@@ -353,204 +378,595 @@ App 用户传已验证的 `userid`；如果该用户尚无中台 ID，则传登�
   "data": {
     "processed": true,
     "duplicate": false,
-    "request_id": "cancel-req-20261204-1001",
-    "subscription_id": 10000003,
-    "status": "active",
+    "request_id": "cancel-20261216-001",
+    "scope": "all",
+    "total": 1,
+    "succeeded": 1,
+    "failed": 0,
     "cancel_at_period_end": true,
-    "effective_at": "2027-01-03T12:00:00Z"
+    "subscription_id": 10000100,
+    "status": "active",
+    "effective_at": "2027-03-16T02:10:00Z",
+    "subscriptions": [{
+      "subscription_id": 10000100,
+      "processed": true,
+      "duplicate": false,
+      "status": "active",
+      "cancel_at_period_end": true,
+      "effective_at": "2027-03-16T02:10:00Z"
+    }]
   }
 }
 ```
 
-重复请求返回 `duplicate: true`。成功后中台可在账户页立即显示“已设为期末取消”和 `effective_at`。支付站还会异步发送渠道确认状态，见下一节。
+部分失败返回 HTTP 502、`success=false`，失败项有 `error`。按数组逐笔处理 `effective_at`，复用原 `request_id` 重试。
 
-常见 HTTP 状态码：`400` 参数无效，`401` App ID/Token 错误，`403` 订阅不属于该用户，`404` 订阅不存在，`502` 渠道未能确认取消，`503` 支付配置或数据库暂不可用。收到 `5xx` 时可使用相同 `request_id` 重试。
-
-## 5. 订阅状态通知
-
-支付站确认订阅状态变化后调用中台。YooMoney 关闭续费后可能返回 canceled，已付权益保留至 effective_at。包括用户请求取消、管理员后台取消，以及 Stripe 侧发生的订阅状态更新。
+### 按订阅 ID 取消一笔
 
 ```http
-POST /api/v3/application/woocommerce/subscription/status
-X-App-Id: {APP_ID}
-X-App-Token: {APP_TOKEN}
-Idempotency-Key: https://buy.freevpn.fyi/subscription/{subscription_id}/{version}
+POST https://buy.freevpn.fyi/api/v3/application/woocommerce/subscription/cancel
 Content-Type: application/json
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
+
+{
+  "request_id": "cancel-one-20261216-001",
+  "subscription_id": 10000100,
+  "user": {"email": "buyer@example.com"}
+}
 ```
 
-请求示例：
+按原订阅环境和渠道操作，校验邮箱归属。沙盒路径不能修改正式订阅。
 
 ```json
+{
+  "success": true,
+  "data": {
+    "processed": true,
+    "duplicate": false,
+    "request_id": "cancel-one-20261216-001",
+    "subscription_id": 10000100,
+    "status": "active",
+    "cancel_at_period_end": true,
+    "effective_at": "2027-03-16T02:10:00Z"
+  }
+}
+```
+
+YooMoney 可能返回 `status="canceled"`，同时 `cancel_at_period_end=true` 且 `effective_at` 在未来。中台必须保留已付周期权益。
+
+`user` 兼容 `device_id` 和单笔场景的 `userid`，同时传多个标识时必须全部匹配。服务端 V3 Token 只保存在中台后端。
+
+## 8. App 直接取消与中台身份核验
+
+App 携带现有登录凭据调用，成功响应与上一节批量取消相同。
+
+```http
+POST https://buy.freevpn.fyi/api/v3/application/woocommerce/subscription/cancel
+Content-Type: application/json
+Authorization: {登录接口返回的auth_data原值}
+
+{
+  "user": {"email": "device-123@apple.com"}
+}
+```
+
+沙盒使用 `/go-pay/api/v3/application/woocommerce/subscription/cancel`。`request_id` 可省略，重试复用响应返回的值。
+
+支付站核验身份时向中台发出下列请求。
+
+```http
+GET https://pupu.apptilaus.com/api/v3/user/profile
+Authorization: {App传入的用户登录凭据原值}
+Accept: application/json
+```
+
+中台返回 HTTP 200、整数 `code=0`、正整数用户 ID 和邮箱。ID 兼容 JSON 数字或数字字符串。
+
+```json
+{
+  "code": 0,
+  "data": {"id": 12345, "email": "device-123@apple.com", "device_id": "device-123"}
+}
+```
+
+过期登录返回 401 或 403。邮箱归属不符时支付站返回 403。仅凭邮箱不能授权取消。
+
+## 9. 订阅取消和状态变化通知中台
+
+支付站确认用户或管理员取消后发送。Stripe webhook 引起的订阅状态变化也会触发。
+
+```http
+POST https://pupu.apptilaus.com/api/v3/application/woocommerce/subscription/status
+Content-Type: application/json
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
+Idempotency-Key: https://buy.freevpn.fyi/subscription/10000100/2
+
 {
   "event": "woocommerce_subscription_updated",
-  "request_id": "https://buy.freevpn.fyi/subscription/10000003/2",
-  "time": "2026-12-04 12:30:00",
-  "site": {
-    "name": "Buy VPN",
-    "url": "https://buy.freevpn.fyi/"
-  },
+  "request_id": "https://buy.freevpn.fyi/subscription/10000100/2",
+  "time": "2026-12-16 02:20:00",
+  "site": {"name": "Buy VPN", "url": "https://buy.freevpn.fyi/"},
   "subscription": {
-    "subscription_id": 10000003,
+    "subscription_id": 10000100,
     "status": "active",
     "cancel_at_period_end": true,
-    "effective_at": "2027-01-03T12:00:00Z"
+    "effective_at": "2027-03-16T02:10:00Z"
   },
-  "user": {
-    "userid": "12345",
-    "email": "user@example.com",
-    "device_id": ""
-  },
-  "test_mode": false
+  "user": {"userid": "", "email": "device-123@apple.com", "device_id": "device-123"},
+  "test_mode": false,
+  "allow_test_entitlements": false
 }
 ```
 
-`effective_at` 是期末取消的生效时间。若 `cancel_at_period_end` 为 `false`，`status` 和生效时间代表 Stripe 当前订阅状态。`test_mode: true` 的沙盒状态不得影响正式用户权益。支付站用 `Idempotency-Key` 及 body 中的 `request_id` 标识每个订阅的状态版本。中台应按 `request_id` 幂等更新订阅记录，并同步到该用户的网站/App 账户页。
+中台按 `request_id` 去重，按 `subscription_id` 更新续费状态。`effective_at` 在期末取消且已知到期时间时提供。
 
-成功响应：
+```json
+{"success": true, "data": {"processed": true, "duplicate": false}}
+```
+
+该通知用于本地商品订阅。备用 API 订阅通过其取消接口的同步返回处理取消结果，目前没有面向客户端的独立 `subscription.canceled` 事件。
+
+## 10. 官网自己的付款 callback
+
+先在支付后台登记网站 Origin、HTTPS callback 地址和独立网站 Token。网站链接可选附加 `return_origin` 和自己的 `checkout_id`。
+
+```http
+GET https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe&return_origin=https%3A%2F%2Fexample.com&checkout_id=website-order-1001
+```
+
+网站来源订单包含已登记 Origin 时，另排队向该网站发送。简版链接不带 `return_origin` 时向中台发送 V3 订单通知。App 设备邮箱会被识别为 App 来源。
+
+正式官网 callback 如下，接收地址需由网站实际部署。
+
+```http
+POST https://example.com/payment/callback
+Content-Type: application/json
+Authorization: Bearer {该网站在支付后台配置的Token}
+X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000500
+
+{
+  "event": "woocommerce_order_paid",
+  "idempotency_key": "https://buy.freevpn.fyi/#order-10000500",
+  "site_url": "https://buy.freevpn.fyi/",
+  "return_origin": "https://example.com",
+  "checkout_id": "website-order-1001",
+  "user": {"userid": "", "email": "buyer@example.com", "needs_registration": true},
+  "order": {
+    "order_id": 10000500,
+    "order_number": "10000500",
+    "status": "completed",
+    "currency": "USD",
+    "total": "13.47",
+    "transaction_id": "pi_example",
+    "purchase_type": "subscription",
+    "is_subscription": true,
+    "is_renewal": false,
+    "subscription_id": 10000100,
+    "date_paid": "2026-12-16 02:10:00",
+    "test_mode": false,
+    "recurring_total": "13.47"
+  },
+  "items": [{"product_slug": "shadowgo-pro", "variation_slug": "", "quantity": 1, "total": "13.47"}]
+}
+```
+
+`needs_registration` 只表示链接没有传 `userid`，网站按邮箱查找账户。续费同样发送到原站点，使用新支付站订单号去重。
+
+官网返回 HTTP 2xx。
+
+```json
+{"success": true}
+```
+
+当前这条 Origin 官网 callback 对沙盒订单保持隔离，后台状态为 `sandbox`，不主动发送。沙盒验证使用 V3 通知，或采用后面按客户端区分测试 callback 的备用 API。
+
+## 11. App 设备账户注册
+
+正式 App 订单确认扣款后异步调用中台注册接口，沙盒不自动注册设备账户。
+
+```http
+POST https://pupu.apptilaus.com/api/v1/passport/auth/register
+Content-Type: application/json
+
+{
+  "email": "device-123@apple.com",
+  "password": "{支付站服务端计算的HMAC密码}"
+}
+```
+
+密码由支付站服务端密钥计算。中台成功响应可采用下列任一格式。
+
+```json
+{"status": "success"}
+```
+
+```json
+{"code": 0}
+```
+
+注册与订单通知独立排队，接收端需处理订单先到达的情况。已存在设备账户按中台现有业务处理。
+
+## 12. 备用后端 API 创建 Stripe 订单
+
+网站后端携带支付后台“接口管理”分配的 `X-Client-Id` 和客户端 Token。金额由已鉴权的调用方传入，浏览器打开响应中的 `payment_url`。这套流程与商品直达链接分别使用各自定价规则。
+
+### 沙盒单次付款
+
+```http
+POST https://buy.freevpn.fyi/go-pay/api/v1/payments/stripe
+Content-Type: application/json
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
+
+{
+  "request_id": "site-pay-20261216-001",
+  "product": "VIP Monthly",
+  "product_code": "vip-month",
+  "email": "buyer@example.com",
+  "amount": "8.99",
+  "currency": "USD"
+}
+```
+
+### 沙盒月订阅
+
+```http
+POST https://buy.freevpn.fyi/go-pay/api/v1/subscriptions/stripe
+Content-Type: application/json
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
+
+{
+  "request_id": "site-sub-20261216-001",
+  "product": "VIP Monthly",
+  "product_code": "vip-month",
+  "email": "buyer@example.com",
+  "amount": "8.99",
+  "currency": "USD",
+  "interval": "month",
+  "interval_count": 1
+}
+```
+
+`request_id`、`email`、`amount` 必填。`request_id` 也可用 `Idempotency-Key` 请求头传入，两处同时传须一致。`product` 默认 `Website purchase`，`product_code` 默认 `external-{客户端ID}`，订阅应传固定商品代码。币种默认 USD。
+
+新订单换新 `request_id`，超时重试保持原路径和原请求体。相同 ID 修改参数返回 409。同客户端、邮箱、商品编码已有待付款或有效订阅时，新订阅请求返回 409，原请求 ID 可重试。
+
+订阅支持 `interval=day/week/month/year`、`interval_count` 默认 1。季度用 `month/3`，年度用 `year/1`。后端 API 金额是每期金额，不应用商品后台首期折扣。通用响应见下一节。
+
+后端 API 接受的金额范围为 0.01 至 999999.99，最多两位小数，DukPay 通道另有自身限额。请求 ID 和商品编码最长 128 字符，字母数字开头，支持字母、数字、下划线、点、冒号和连字符。商品名称最长 255 字符。
+
+Stripe 订阅的 interval_count 范围为 day 1–1095、week 1–156、month 1–36、year 1–3，最终支持情况由 Stripe 账户与渠道确认。JSON 创建请求的 payment_method 以所调用路由为准。
+
+
+## 13. 备用后端 API 创建 YooMoney 订单
+
+### 沙盒单次直达
+
+```http
+POST https://buy.freevpn.fyi/go-pay/api/v1/payments/dukpay/yoomoney
+Content-Type: application/json
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
+
+{
+  "request_id": "site-yoo-pay-20261216-001",
+  "product": "VIP Monthly",
+  "product_code": "vip-month",
+  "email": "buyer@example.com",
+  "amount": "100.00",
+  "currency": "RUB",
+  "region": "RU",
+  "client_ip": "77.88.8.8"
+}
+```
+
+要求 RUB 和买家公网 `client_ip`，金额为 1 至 250000 RUB。示例 IP 仅供联调，正式传实际买家公网 IP。该后端接口不做 USD 转 RUB，自动换算属于商品直达链接流程。
+
+### 沙盒自动续订
+
+```http
+POST https://buy.freevpn.fyi/go-pay/api/v1/subscriptions/dukpay
+Content-Type: application/json
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
+
+{
+  "request_id": "site-yoo-sub-20261216-001",
+  "product": "VIP Monthly",
+  "product_code": "vip-month",
+  "email": "device-123@apple.com",
+  "amount": "100.00",
+  "currency": "RUB",
+  "region": "RU",
+  "client_ip": "77.88.8.8",
+  "device_id": "device-123",
+  "interval": "month",
+  "interval_count": 1
+}
+```
+
+该后端订阅接口要求 `device_id`，支持 `day/week/month/year` 配 1，或 `month` 配 3/6。`device_os` 可选，默认 `Windows`，也支持 `Android`、`iOS`。每期固定 RUB 金额，授权后仍需确认扣款。
+
+### 创建接口通用响应
 
 ```json
 {
   "success": true,
   "data": {
-    "processed": true,
-    "duplicate": false,
-    "subscription_id": 10000003
+    "id": 10000520,
+    "request_id": "site-yoo-sub-20261216-001",
+    "product": "VIP Monthly",
+    "product_code": "vip-month",
+    "email": "device-123@apple.com",
+    "amount": "100.00",
+    "currency": "RUB",
+    "payment_method": "dukpay",
+    "region": "RU",
+    "status": "pending",
+    "paid": false,
+    "test_mode": true,
+    "payment_url": "https://yoomoney.ru/...",
+    "receipt_url": "https://buy.freevpn.fyi/go-pay/orders-success/?key=...",
+    "transaction_id": "",
+    "paid_at": "",
+    "is_subscription": true,
+    "is_renewal": false,
+    "subscription_id": 0,
+    "interval": "month",
+    "interval_count": 1
   }
 }
 ```
 
-支付站收到 HTTP 2xx 且 `data.processed` 或 `data.duplicate` 为 `true` 才记录通知成功。失败会自动重试，后台订阅页显示回执和失败重试入口。
+Stripe 同结构，`payment_method="stripe"`、收银台为 Stripe。首期确认后在查单或通知中读取实际 `subscription_id`。
 
-## 6. App 设备账号注册
+兼容入口 `/api/v1/payments` 按地区选路，`/payments/dukpay` 可能返回支付站渠道选择页，直达 YooMoney 使用 `/payments/dukpay/yoomoney`。历史 `bank-card`、`sberpay` 后端路由保留兼容，新链接使用本文的两种付款方式。
 
-正式环境 App 订单在付款确认后会异步调用中台注册接口。沙盒订单不调用。
+## 14. 备用后端 API 查单与取消
+
+仅能查询同客户端通过后端 API 创建的订单。商品直达 GET 订单通过 V3 通知接收。
+
+### 查单请求
 
 ```http
-POST /api/v1/passport/auth/register
-Content-Type: application/json
+GET https://buy.freevpn.fyi/go-pay/api/v1/payments/10000520
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
 ```
+
+响应与创建接口同结构。成功扣款后 `status="completed"`、`paid=true`，带实际 `transaction_id`、UTC `paid_at` 和订阅 ID。`pending` 为等待确认，`failed` 为失败或关闭。
 
 ```json
 {
-  "email": "{device_id}@apple.com",
-  "password": "{服务端生成的HMAC密码}"
-}
-```
-
-密码由支付站使用服务端 `GOPAY_DEVICE_SECRET` 对设备 ID 计算，支付站不会传输明文设备 ID 作为密码。接口成功响应需满足 `status: "success"` 或 `code: 0`。注册与订单通知是两条异步任务，订单通知仍以 `tracking.device_id` 关联设备。
-
-成功响应示例：
-
-```json
-{"status":"success"}
-```
-
-## 7. 网站付款回传
-
-网站付款回调不是中台 V3 订单接口。网站来源订单包含已登记的 `return_origin` 时，支付站会调用对应官网的 HTTPS callback。简版链接不传该可选参数时，只向中台发送 V3 订单通知。
-
-请求使用该官网配置的 `Authorization: Bearer {网站Token}`，并带 `X-GoxVPN-Idempotency-Key`。请求含 `idempotency_key`、`return_origin`、`checkout_id`、`user.userid`、`user.email` 和已付款 `order`。官网成功响应为 HTTP 2xx 且 `success: true`。
-
-请求示例：
-
-```json
-{
-  "event": "woocommerce_order_paid",
-  "idempotency_key": "https://buy.freevpn.fyi/#order-10000045",
-  "site_url": "https://buy.freevpn.fyi/",
-  "checkout_id": "external-checkout-7788",
-  "return_origin": "https://example.com",
-  "user": {
-    "userid": "12345",
-    "email": "user@example.com",
-    "needs_registration": false
-  },
-  "order": {
-    "order_id": 10000045,
-    "order_number": "10000045",
+  "success": true,
+  "data": {
+    "id": 10000520,
+    "request_id": "site-yoo-sub-20261216-001",
+    "product": "VIP Monthly",
+    "product_code": "vip-month",
+    "email": "device-123@apple.com",
+    "amount": "100.00",
+    "currency": "RUB",
+    "payment_method": "dukpay",
+    "region": "RU",
     "status": "completed",
-    "currency": "USD",
-    "total": "2.09",
-    "transaction_id": "pi_example",
-    "purchase_type": "one_time",
-    "is_subscription": false,
+    "paid": true,
+    "test_mode": true,
+    "payment_url": "https://buy.freevpn.fyi/go-pay/orders-success/?key=...",
+    "receipt_url": "https://buy.freevpn.fyi/go-pay/orders-success/?key=...",
+    "transaction_id": "dukpay_example",
+    "paid_at": "2026-12-16T02:10:00Z",
+    "is_subscription": true,
     "is_renewal": false,
-    "subscription_id": 0,
-    "date_paid": "2026-12-03 12:00:00"
-  },
-  "items": [
-    {
-      "product_slug": "goxvpn-vip-week",
-      "variation_slug": "",
-      "quantity": 1,
-      "total": "2.09"
-    }
-  ]
+    "subscription_id": 10000120,
+    "interval": "month",
+    "interval_count": 1
+  }
 }
 ```
 
-请求头示例：
+### 按订阅 ID 取消
+
+使用首期通知或查单返回的 `subscription_id`，请求体可空。
 
 ```http
-Authorization: Bearer {该官网单独配置的Token}
-X-GoxVPN-Idempotency-Key: https://buy.freevpn.fyi/#order-10000045
+POST https://buy.freevpn.fyi/go-pay/api/v1/subscriptions/10000120/cancel
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
 ```
-
-成功响应示例：
 
 ```json
-{"success":true}
+{
+  "success": true,
+  "data": {
+    "subscription_id": 10000120,
+    "payment_method": "dukpay",
+    "status": "canceled",
+    "auto_renew": false,
+    "current_period_end": "2027-01-16T02:10:00Z"
+  }
+}
 ```
 
-中台不需要重复处理这条官网回调。中台只接收第 3 节的 V3 订单通知。
+Stripe 通常仍为 `active`，`auto_renew=false`。按 `current_period_end` 保留本期权益。沙盒路径不能操作正式记录。
 
-## 8. 浏览器跳转与付款确认
+## 15. 备用后端 API 客户端通知
 
-支付站验证商品、套餐、邮箱、币种和金额后，返回 HTTP 303，浏览器直接打开 Location 中的渠道地址。Stripe 单买使用 payment，自动续订使用 subscription。YooMoney 单买进入支付页，订阅进入授权页。授权或页面跳转成功后仍需等待渠道确认扣款。
+支付后台每个客户端分别配置正式 callback 和测试 callback，付款成功后使用订单环境对应的地址。单次、订阅首期和每次续费均发送。
 
-沙盒示例与正式示例使用同一商品和套餐。测试邮箱仅用于联调，正式收款请换成用户实际邮箱。
+```http
+POST https://example.com/api/payment-events
+Content-Type: application/json
+X-Client-Id: {客户端ID}
+Authorization: Bearer {客户端Token}
+Idempotency-Key: https://buy.freevpn.fyi/api-payment/10000520
 
-**沙盒 · Stripe**
+{
+  "event": "payment.completed",
+  "event_id": "https://buy.freevpn.fyi/api-payment/10000520",
+  "success": true,
+  "data": {
+    "id": 10000520,
+    "request_id": "site-yoo-sub-20261216-001",
+    "product": "VIP Monthly",
+    "product_code": "vip-month",
+    "email": "device-123@apple.com",
+    "amount": "100.00",
+    "currency": "RUB",
+    "payment_method": "dukpay",
+    "region": "RU",
+    "status": "completed",
+    "paid": true,
+    "test_mode": true,
+    "payment_url": "",
+    "receipt_url": "https://buy.freevpn.fyi/orders-success/?key=...",
+    "transaction_id": "dukpay_example",
+    "paid_at": "2026-12-16T02:10:00Z",
+    "is_subscription": true,
+    "is_renewal": false,
+    "subscription_id": 10000120,
+    "interval": "month",
+    "interval_count": 1
+  }
+}
+```
+
+`receipt_url` 取决于处理通知服务的路径前缀，使用完整返回值。续费有新 `data.id` 和 `event_id`，原 `request_id`、`subscription_id` 相同，`is_renewal=true`。
+
+接收端校验客户端 Token，按 `event_id` 去重，处理后返回 HTTP 2xx。
+
+```json
+{"success": true}
+```
+
+后端 API 创建的 Stripe 订单使用客户端 callback。DukPay API 订单同时进入 V3 中台通知队列。接收端若处理多个来源，按支付站订单 ID 和环境统一去重。
+
+## 16. 渠道 webhook 与浏览器回跳
+
+| 渠道 | 环境 | 地址 |
+| --- | --- | --- |
+| Stripe | 正式/沙盒 | `POST https://buy.freevpn.fyi/stripe/webhook`，按签名密钥识别环境 |
+| Stripe | 沙盒专用 | `POST https://buy.freevpn.fyi/go-pay/stripe/webhook` |
+| DukPay | 正式 | `POST https://buy.freevpn.fyi/dukpay/webhook/live` |
+| DukPay | 沙盒 | `POST https://buy.freevpn.fyi/go-pay/dukpay/webhook` |
+
+主路径 `/dukpay/webhook` 是现有沙盒兼容入口。正式 DukPay 使用 `/dukpay/webhook/live`。App、网站及中台无需发送渠道 webhook。
+
+Stripe 当前处理的事件如下。
 
 ```text
-https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+checkout.session.completed
+checkout.session.async_payment_succeeded
+checkout.session.async_payment_failed
+checkout.session.expired
+invoice.paid
+customer.subscription.updated
+customer.subscription.deleted
+refund.created
+refund.updated
+refund.failed
+charge.refund.updated
 ```
 
-**沙盒 · YooMoney**
+DukPay 验签、解密 `payment_order` 和 `subscription_order`，成功处理后返回如下 JSON。
 
-```text
-https://buy.freevpn.fyi/go-pay/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```json
+{"code": 0}
 ```
 
-**正式 · Stripe**
+结果页可能等待渠道确认。浏览器回跳、HTTP 303、授权成功页面都不能代替扣款确认。App 返回后查询中台用户权益，按真实状态更新界面。
 
-```text
-https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=stripe
+## 17. 既有正式退款状态同步
+
+当前商品接入不开放面向用户的单次退款入口，订阅使用取消后续续费。既有后台或渠道产生的 Stripe 正式退款仍可触发内部对账通知。
+
+```http
+POST https://pupu.apptilaus.com/api/v3/application/woocommerce/order/refund
+Content-Type: application/json
+X-App-Id: {双方约定的AppID}
+X-App-Token: {双方约定的Token}
+Idempotency-Key: https://buy.freevpn.fyi/refund/re_example/1
+
+{
+  "event": "woocommerce_order_refunded",
+  "site": {"name": "Buy VPN", "url": "https://buy.freevpn.fyi/"},
+  "order": {
+    "order_id": 10000500,
+    "subscription_id": 10000100,
+    "product_key": "shadowgo-pro",
+    "transaction_id": "pi_example",
+    "checkout_source": "web",
+    "billing_email": "buyer@example.com",
+    "test_mode": false
+  },
+  "tracking": {"device_id": ""},
+  "refund": {
+    "refund_id": "re_example",
+    "status": "succeeded",
+    "amount_minor": 1347,
+    "currency": "USD",
+    "version": 1,
+    "updated_at": "2026-12-16T02:30:00Z"
+  }
+}
 ```
 
-**正式 · YooMoney**
+按退款 ID 和版本去重，`amount_minor` 为最小货币单位。处理后返回 HTTP 2xx。
 
-```text
-https://buy.freevpn.fyi/checkout/?product=shadowgo-pro&email=buyer%40example.com&subscribe=1&scheme_id=month_3&amount=13.47&currency=USD&payment_method=yoomoney
+```json
+{"success": true, "data": {"processed": true, "duplicate": false}}
 ```
 
-## 9. 中台开发验收清单
+后端 API 订单的正式退款使用客户端 `payment.refund.updated` 事件，包含原 `data` 和 `refund` 字段。
 
-- 商品同步按 `site.url + product_key` upsert，同一版本重试不会生成重复商品。
-- 更新价格、图片、启用状态、单次付款开关或套餐后，中台数据会更新。
-- `active: false` 和停用套餐不会出现在可购买目录里，历史订单仍可查询。
-- Slug 变更后新 Slug 生效，`aliases` 中的旧 Slug 仍能映射到同一商品。
-- 单次付款、订阅首期和每期续费都能按 `product_key` 关联商品。
-- 同一 `order_id` 重试返回 `duplicate: true`，不会重复开通权益。
-- 续费订单 `order_id` 每期不同，`subscription_id` 相同，逐期记账。
-- `test_mode: true` 的沙盒订单不会开通正式权益。
-- 商品和订单接口返回 `data.processed` 或 `data.duplicate`，错误使用非 2xx 并返回可排查信息。
-- 取消接口支持服务端 App ID/Token 或 App 用户的 Authorization 登录凭证，并验证订阅属于当前登录用户。
-- 用户取消后 Stripe 设置 `cancel_at_period_end=true`，当前周期结束前权益保持有效。
-- 取消接口重复请求幂等，状态通知按 `request_id` 幂等。
-- 中台账户页收到通知后显示期末取消状态和生效时间。
-- 支付站后台能看到商品同步状态、最后回执和重试次数。
+## 18. 确认格式、重试和沙盒权益
 
-## 10. 上线顺序
+| 通知 | 成功确认 | 重试 |
+| --- | --- | --- |
+| V3 商品同步 | HTTP 2xx，`data.processed` 或 `data.duplicate` 为 true | 指数退避，失败状态仍定期重试 |
+| V3 付款、订阅状态 | HTTP 2xx，`data.processed` 或 `data.duplicate` 为 true | 最多 8 次，后台可重试 |
+| Origin 官网 callback | HTTP 2xx，`success=true` | 正式订单最多 8 次 |
+| API 客户端 callback | HTTP 2xx，`success=true` | 最多 10 次 |
 
-App 将已登录账户页的“取消订阅”按钮接到支付站取消接口，携带用户的 Authorization 登录凭证和邮箱或设备 ID。中台提供现有用户资料接口供支付站核验身份，并接收商品、付款、续费和订阅状态通知。服务端调用也可以继续使用 App ID/Token。
+通知异步执行，网络或中台故障时重试，不保证固定秒数到达。“中台推送成功”表示返回约定确认字段，账户和权益需在中台核对。
+
+沙盒权益开关在新建订单时固定。付款通知带 `order.test_mode`、`order.allow_test_entitlements`，订阅状态在根级提供这两个字段。只有测试订单且显式允许测试权益时，按双方约定给专门测试账户开通，缺失按 false。正式订单的 `allow_test_entitlements=false`。续费和取消继承首期设置。沙盒 Origin callback 和设备自动注册保持隔离。
+
+## 19. 错误和验收
+
+简版 GET、V3 取消的错误通常是纯文本，GET 成功为 HTTP 303。后端 `/api/v1/` 错误为 JSON。
+
+```json
+{
+  "success": false,
+  "error": {"code": "idempotency_conflict", "message": "This request_id already uses different payment details"}
+}
+```
+
+| HTTP | 常见含义 | 处理 |
+| --- | --- | --- |
+| 303 | 创建或恢复付款 | 浏览器打开 Location |
+| 400 | 价格、币种、周期、邮箱等无效 | 按后台商品数据修正 |
+| 401 | 登录或接口凭据无效 | 更新对应凭据 |
+| 403 | 用户归属不符 | 用当前登录身份 |
+| 404 | 商品、订单或订阅不存在 | 核对环境和归属 |
+| 409 | 有效订阅、幂等冲突或当前状态不允许 | 查看错误，恢复原请求或核对订阅 |
+| 502 | 渠道结果或取消暂未确认 | 保持原请求标识重试，检查日志 |
+| 503 | 配置、存储或报价暂不可用 | 排查后重试 |
+
+开发验收应覆盖以下操作。
+
+1. 保存商品和全部套餐，检查两环境链接、版本、别名及停用项。
+2. 分别创建 Stripe、YooMoney 沙盒单次和订阅订单，确认进入所选渠道。
+3. 同邮箱、同套餐重复打开和更换浏览器后恢复，换套餐使用对应价格和周期。
+4. 错误金额被拒绝，YooMoney 按实付 RUB 记录和通知。
+5. 实际完成沙盒付款，确认渠道 webhook、V3 接收确认和中台权益。
+6. 同一通知重复接收仅处理一次，续费有新订单号和相同订阅 ID。
+7. 校验用户登录后取消续订，检查生效时间，本期继续可用。
+8. 如接官网 callback，先登记 Origin，再验证带 return_origin 的正式订单。
+9. 如接后端 API，验证客户端隔离、测试 callback、查单和按订阅 ID 取消。
+
+示例凭据和交易号仅说明格式。生成收银台链接不能替代真实扣款、周期续费和权益下发的联调验证。

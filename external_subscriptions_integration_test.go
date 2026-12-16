@@ -21,6 +21,8 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	creates := 0
 	catalogTest := false
 	expiredSessionObserved := false
+	failExpiredCreation := false
+	var expiredIdempotencyKeys []string
 	checkoutSessionPaths := map[string]string{}
 	reverse := dukPayConfig{SecretID: cfg.SecretID, MerchantPrivate: platform, PlatformPublic: &cfg.MerchantPrivate.PublicKey}
 	a.hc = &http.Client{Transport: refundTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -42,6 +44,13 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 				}
 				_ = r.ParseForm()
 				if catalogTest {
+					if expiredSessionObserved {
+						expiredIdempotencyKeys = append(expiredIdempotencyKeys, r.Header.Get("Idempotency-Key"))
+						if failExpiredCreation {
+							failExpiredCreation = false
+							return &http.Response{StatusCode: http.StatusBadGateway, Header: h, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+						}
+					}
 					if r.PostForm.Get("mode") != "payment" && (r.PostForm.Get("mode") != "subscription" || r.PostForm.Get("line_items[0][price_data][recurring][interval]") != "month") {
 						t.Fatal(r.PostForm)
 					}
@@ -212,7 +221,7 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 		if w.Code != 303 || w.Header().Get("Location") != tc.link {
 			t.Fatal(tc, w.Code, w.Body.String(), w.Header().Get("Location"))
 		}
-		if tc.method == "yoomoney" && tc.mode != "" {
+		if tc.mode != "" {
 			r.AddCookie(w.Result().Cookies()[0])
 		}
 		if tc.mode != "" {
@@ -220,6 +229,23 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 			a.checkout(retry, r)
 			if retry.Code != 303 || retry.Header().Get("Location") != tc.link {
 				t.Fatal("retry", retry.Code, retry.Body.String())
+			}
+			newBrowser := httptest.NewRequest(http.MethodGet, r.URL.String(), nil)
+			newBrowser.RemoteAddr = r.RemoteAddr
+			resume := httptest.NewRecorder()
+			a.checkout(resume, newBrowser)
+			if resume.Code != http.StatusSeeOther || resume.Header().Get("Location") != tc.link {
+				t.Fatal("another browser did not resume pending checkout", resume.Code, resume.Body.String())
+			}
+			if tc.method == "stripe" {
+				if _, err := a.db.Exec("UPDATE orders SET status='failed' WHERE email='stripe@example.com' AND product_slug='direct-test' AND period<>''"); err != nil {
+					t.Fatal(err)
+				}
+				reopen := httptest.NewRecorder()
+				a.checkout(reopen, r)
+				if reopen.Code != http.StatusSeeOther || reopen.Header().Get("Location") != tc.link {
+					t.Fatal("a closed order prevented reopening the product link", reopen.Code, reopen.Body.String())
+				}
 			}
 		}
 	}
@@ -248,11 +274,22 @@ func testExternalSubscriptionAPI(t *testing.T, a *app, cfg dukPayConfig, platfor
 	if err != nil {
 		t.Fatal(err)
 	}
+	failExpiredCreation = true
+	if _, err := a.checkoutSession(ctx, expiredOrder); err == nil {
+		t.Fatal("replacement checkout failure was ignored")
+	}
+	var retainedSession string
+	if err := a.db.QueryRow("SELECT stripe_session FROM orders WHERE id=$1", expiredOrder.ID).Scan(&retainedSession); err != nil || retainedSession != expiredOrder.Session {
+		t.Fatal("provider failure lost the expired session used for retry idempotency", retainedSession, err)
+	}
 	reopened, err := a.checkoutSession(ctx, expiredOrder)
 	wantSession := "cs_test_catalog_" + strconv.FormatInt(expiredOrder.ID, 10)
 	wantURL := "https://checkout.stripe.com/c/pay/" + strconv.FormatInt(expiredOrder.ID, 10)
 	if err != nil || reopened.ID != wantSession || reopened.URL != wantURL {
 		t.Fatal("expired Stripe checkout was not reopened", reopened, err)
+	}
+	if len(expiredIdempotencyKeys) != 2 || expiredIdempotencyKeys[0] == "" || expiredIdempotencyKeys[0] != expiredIdempotencyKeys[1] {
+		t.Fatal("expired checkout retry changed the provider idempotency key", expiredIdempotencyKeys)
 	}
 	charge.AccountID, charge.SubscriptionID = "duk-catalog-account", "duk-catalog-subscription"
 	for _, term := range []string{"1", "2", "2"} {

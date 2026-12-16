@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ func (o order) subscriptionBuyerKey() string {
 	return strings.ToLower(o.MiddlewareBillingEmail())
 }
 
-// Serialize reservations across processes before calling Stripe.
+// Serialize reservations across processes before initializing a payment provider.
 func (a *app) reserveOrder(ctx context.Context, o order, test bool) error {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -34,28 +35,36 @@ func (a *app) reserveOrder(ctx context.Context, o order, test bool) error {
 			return err
 		}
 		var duplicate bool
-		var pendingKey string
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM orders o WHERE o.product_id=$1 AND o.test_mode=$2 AND NOT o.legacy
 			AND o.period<>'' AND o.checkout_key<>$3
 			AND lower(CASE WHEN o.source='app' AND o.device_id<>'' THEN o.device_id || '@apple.com' ELSE o.email END)=$4
-			AND (($5='' OR o.payment_method=$5) AND (o.status='pending' AND o.created_at>now()-interval '24 hours' OR o.status='processing')
-			OR (o.status='completed' AND EXISTS(SELECT 1 FROM subscriptions s
+			AND (o.status='processing' OR (o.status='completed' AND EXISTS(SELECT 1 FROM subscriptions s
 				WHERE (s.id=o.subscription_id OR s.initial_order_id=o.id)
 				AND (s.status IN ('active','trialing','past_due','unpaid','paused','incomplete') OR (s.cancel_at_period_end AND s.next_payment>now())))))
-		)`, o.ProductID, test, o.Key, o.subscriptionBuyerKey(), o.Method).Scan(&duplicate)
+		)`, o.ProductID, test, o.Key, o.subscriptionBuyerKey()).Scan(&duplicate)
 		if err != nil {
 			return err
 		}
 		if duplicate {
-			_ = tx.QueryRowContext(ctx, `SELECT checkout_key FROM orders
-				WHERE product_id=$1 AND test_mode=$2 AND NOT legacy AND period<>''
-				AND checkout_key<>$3 AND lower(CASE WHEN source='app' AND device_id<>'' THEN device_id || '@apple.com' ELSE email END)=$4
-				AND status='pending' AND ($5='' OR payment_method=$5) ORDER BY created_at DESC LIMIT 1`, o.ProductID, test, o.Key, o.subscriptionBuyerKey(), o.Method).Scan(&pendingKey)
-			if pendingKey != "" {
-				return &pendingSubscriptionError{Key: pendingKey}
-			}
 			return errDuplicateSubscription
+		}
+		var pendingKey string
+		err = tx.QueryRowContext(ctx, `SELECT checkout_key FROM orders
+			WHERE product_id=$1 AND test_mode=$2 AND NOT legacy AND api_client_id IS NULL
+			AND checkout_key<>$3
+			AND lower(CASE WHEN source='app' AND device_id<>'' THEN device_id || '@apple.com' ELSE email END)=$4
+			AND status='pending' AND ($5='' OR payment_method=$5)
+			AND scheme=$6 AND period=$7 AND interval_count=$8
+			AND source=$9 AND lower(email)=lower($10) AND device_id=$11
+			AND user_id=$12 AND origin=$13 AND external_checkout_id=$14
+			ORDER BY created_at DESC,id DESC LIMIT 1`, o.ProductID, test, o.Key, o.subscriptionBuyerKey(), o.Method,
+			o.Scheme, o.Period, o.Interval, o.Source, o.Email, o.Device, o.UserID, o.Origin, o.ExternalID).Scan(&pendingKey)
+		if err == nil {
+			return &pendingSubscriptionError{Key: pendingKey}
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO orders(checkout_key,product_id,product_slug,product_name,image,amount,currency,source,email,user_id,device_id,origin,external_checkout_id,scheme,period,interval_count,test_mode,recurring_amount,first_discount_percent,allow_test_entitlements,catalog_product_code,api_requested_method,buyer_ip,payment_method)

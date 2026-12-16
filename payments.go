@@ -275,12 +275,19 @@ func (a *app) launchCheckout(w http.ResponseWriter, r *http.Request, p product, 
 		http.Error(w, "Order unavailable", 503)
 		return
 	}
-	if saved.ProductID != o.ProductID || saved.Scheme != o.Scheme || saved.Source != o.Source || saved.Email != o.Email || saved.Device != o.Device || saved.UserID != o.UserID || saved.Origin != o.Origin || saved.ExternalID != o.ExternalID {
+	if saved.ProductID != o.ProductID || saved.Scheme != o.Scheme || saved.Source != o.Source || !strings.EqualFold(saved.Email, o.Email) || saved.Device != o.Device || saved.UserID != o.UserID || saved.Origin != o.Origin || saved.ExternalID != o.ExternalID {
 		http.Error(w, "Open a new checkout when changing your purchase", 409)
 		return
 	}
 	if saved.Status == "completed" {
 		send(a.receiptURL(key))
+		return
+	}
+	if direct && saved.Status == "failed" {
+		// A closed checkout cannot be charged again. Start a new pending order
+		// when the buyer explicitly reopens the product link.
+		v.Set("key", token())
+		a.launchCheckout(w, r, p, v, true)
 		return
 	}
 	orderMethod := method
@@ -353,18 +360,15 @@ func (a *app) receiptURL(key string) string {
 
 func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, error) {
 	var session stripeSession
+	var expiredSession string
 	idempotencyKey := "gopay-checkout-" + o.Key
 	if o.Session != "" {
 		err := a.stripe(ctx, "GET", "checkout/sessions/"+url.PathEscape(o.Session), nil, "", &session)
 		if err == nil {
 			if session.Status == "expired" && session.PaymentStatus != "paid" && o.Status == "pending" {
-				result, updateErr := a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=NULL,provider_url='' WHERE id=$1 AND stripe_session=$2 AND status='pending'", o.ID, o.Session)
-				if updateErr != nil {
-					return session, updateErr
-				}
-				if count, rowsErr := result.RowsAffected(); rowsErr != nil || count != 1 {
-					return session, errors.New("expired checkout could not be reopened")
-				}
+				// Keep the expired ID until its replacement has been persisted, so
+				// retries use the same provider idempotency key after a failure.
+				expiredSession = o.Session
 				idempotencyKey += "-expired-" + o.Session
 				o.Session = ""
 			} else {
@@ -379,6 +383,7 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 			return session, err
 		}
 	}
+	session = stripeSession{}
 	id := strconv.FormatInt(o.ID, 10)
 	cancelQuery := url.Values{"product": {o.Slug}, "source": {o.Source}, "userid": {o.UserID}, "device_id": {o.Device}, "return_origin": {o.Origin}, "checkout_id": {o.ExternalID}}
 	if o.Period != "" {
@@ -423,8 +428,15 @@ func (a *app) checkoutSession(ctx context.Context, o order) (stripeSession, erro
 	if !validProviderURL(session.URL, "stripe") || session.ID == "" {
 		return session, errors.New("unexpected checkout session")
 	}
-	_, err := a.db.ExecContext(ctx, "UPDATE orders SET stripe_session=$2,provider_url=$3 WHERE id=$1 AND (stripe_session IS NULL OR stripe_session=$2)", o.ID, session.ID, session.URL)
-	return session, err
+	result, err := a.db.ExecContext(ctx, `UPDATE orders SET stripe_session=$2,provider_url=$3 WHERE id=$1
+		AND (stripe_session IS NULL OR stripe_session='' OR stripe_session=$2 OR (stripe_session=$4 AND status='pending'))`, o.ID, session.ID, session.URL, expiredSession)
+	if err != nil {
+		return session, err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return session, errors.New("checkout session changed while opening payment")
+	}
+	return session, nil
 }
 
 func (a *app) receipt(w http.ResponseWriter, r *http.Request) {

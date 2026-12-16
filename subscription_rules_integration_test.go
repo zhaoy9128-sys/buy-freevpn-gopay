@@ -49,8 +49,11 @@ func testBatchCancellationAndPurchaseRules(t *testing.T, a *app) {
 	appOrder.Source = "app"
 	appOrder.Device = "concurrent-device"
 	appOrder.Email = ""
-	if err := a.reserveOrder(ctx, appOrder, true); !errors.Is(err, errDuplicateSubscription) {
-		t.Fatal("App checkout bypassed Web device email reservation", err)
+	if err := a.reserveOrder(ctx, appOrder, true); err != nil {
+		t.Fatal("a different checkout identity could not reserve its own pending order", err)
+	}
+	if _, err := a.db.Exec("UPDATE orders SET status='failed' WHERE checkout_key=$1", appOrder.Key); err != nil {
+		t.Fatal(err)
 	}
 	pendingStripe := makeOrder("pending-retry@example.com")
 	pendingStripe.Method = "stripe"
@@ -72,6 +75,22 @@ func testBatchCancellationAndPurchaseRules(t *testing.T, a *app) {
 	yooRetry.Key = token()
 	if err := a.reserveOrder(ctx, yooRetry, true); !errors.As(err, &retryErr) || retryErr.Key != pendingYooMoney.Key {
 		t.Fatal("a pending YooMoney retry should reuse its original checkout", err)
+	}
+	quarterly := pendingStripe
+	quarterly.Key, quarterly.Scheme, quarterly.Interval = token(), "quarter-policy", 3
+	if err := a.reserveOrder(ctx, quarterly, true); err != nil {
+		t.Fatal("changing the selected billing cycle reused an unrelated pending order", err)
+	}
+	if _, err := a.db.Exec(`WITH activated AS (
+		INSERT INTO subscriptions(initial_order_id,stripe_id,status)
+		SELECT id,'sub_pending_guard','active' FROM orders WHERE checkout_key=$1 RETURNING id,initial_order_id)
+		UPDATE orders o SET status='completed',subscription_id=a.id FROM activated a WHERE o.id=a.initial_order_id`, pendingStripe.Key); err != nil {
+		t.Fatal(err)
+	}
+	yooRetry.Key = token()
+	retryErr = nil
+	if err := a.reserveOrder(ctx, yooRetry, true); !errors.Is(err, errDuplicateSubscription) || errors.As(err, &retryErr) {
+		t.Fatal("a pending order bypassed an already active subscription", err)
 	}
 	var existingKey string
 	if err := a.db.QueryRow("SELECT checkout_key FROM orders WHERE email=$1", first.Email).Scan(&existingKey); err != nil {
