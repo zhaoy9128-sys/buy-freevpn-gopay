@@ -29,8 +29,18 @@ type dukPaySubscriptionState struct {
 
 func parseDukPaySubscriptionState(raw []byte) (dukPaySubscriptionState, error) {
 	var state dukPaySubscriptionState
-	if json.Unmarshal(raw, &state) != nil || state.AccountID == "" || state.SubscriptionID == "" || strings.TrimSpace(state.Status) == "" {
-		return state, errors.New("invalid DukPay subscription query response")
+	if err := json.Unmarshal(raw, &state); err != nil {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		present := make([]string, 0, len(fields))
+		for key := range fields {
+			present = append(present, key)
+		}
+		sort.Strings(present)
+		return state, fmt.Errorf("invalid DukPay subscription query JSON (%v): %w", present, err)
+	}
+	if state.AccountID == "" || state.SubscriptionID == "" || strings.TrimSpace(state.Status) == "" {
+		return state, fmt.Errorf("invalid DukPay subscription query response (accountId=%t subscriptionId=%t status=%t currentTerm=%t plans=%t)", state.AccountID != "", state.SubscriptionID != "", state.Status != "", state.CurrentTerm != "", state.Plans != nil)
 	}
 	if _, err := strconv.ParseInt(state.CurrentTerm.String(), 10, 64); err != nil {
 		return state, errors.New("invalid DukPay subscription term")
