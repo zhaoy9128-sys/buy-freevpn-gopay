@@ -192,7 +192,7 @@ func TestSubscriptionListShowsCancellationAndMiddlewareState(t *testing.T) {
 		"PageSize": 10, "Return": "/admin/?view=subscriptions&page=1&size=10",
 		"Subscriptions": []subscriptionRow{{
 			ID: 10000003, OrderID: 10000002, Status: "active", Next: "2027-01-03 20:00",
-			CancelAtEnd: true, SyncStatus: "failed", SyncAttempts: 8, SyncResult: "notification HTTP 503",
+			CancelAtEnd: true, SyncStatus: "failed", SyncAttempts: 8, SyncResult: "notification HTTP 503", TestMode: true,
 		}},
 	}
 	var out bytes.Buffer
@@ -200,10 +200,46 @@ func TestSubscriptionListShowsCancellationAndMiddlewareState(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := out.String()
-	for _, value := range []string{"中台状态通知", "当前周期结束后停止续费", "中台通知失败", "notification HTTP 503", "重试通知", "已设期末取消"} {
+	for _, value := range []string{"中台状态通知", "当前周期结束后停止续费", "中台通知失败", "notification HTTP 503", "重试通知", "已设期末取消", "沙盒测试", "删除测试记录", "/admin/subscription/delete"} {
 		if !strings.Contains(body, value) {
 			t.Fatalf("subscription list omitted %q", value)
 		}
+	}
+}
+
+func TestSubscriptionDeleteOnlyAllowsSandboxOrders(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		target sandboxSubscriptionDeleteTarget
+		want   bool
+	}{
+		{name: "sandbox subscription", target: sandboxSubscriptionDeleteTarget{InitialOrderID: 10001, TestMode: true}, want: true},
+		{name: "production subscription", target: sandboxSubscriptionDeleteTarget{InitialOrderID: 10002, TestMode: false}},
+		{name: "legacy subscription", target: sandboxSubscriptionDeleteTarget{InitialOrderID: 10003, TestMode: true, Legacy: true}},
+		{name: "legacy order", target: sandboxSubscriptionDeleteTarget{InitialOrderID: 10004, TestMode: true, OrderLegacy: true}},
+		{name: "missing order", target: sandboxSubscriptionDeleteTarget{TestMode: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.target.isSandboxRecord(); got != test.want {
+				t.Fatalf("sandbox delete eligibility = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestProductionSubscriptionListHasNoDeleteAction(t *testing.T) {
+	data := map[string]any{
+		"View": "subscriptions", "Prefix": "", "AdminUser": "manager@example.com",
+		"Pager": pagination{Page: 1, Pages: 1, Size: 10, Total: 1}, "PageSize": 10,
+		"Return":        "/admin/?view=subscriptions",
+		"Subscriptions": []subscriptionRow{{ID: 10000004, OrderID: 10000005, Status: "active"}},
+	}
+	var out bytes.Buffer
+	if err := newTemplates().ExecuteTemplate(&out, "admin", data); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "/admin/subscription/delete") || strings.Contains(out.String(), "删除测试记录") {
+		t.Fatal("production subscription rendered a delete action")
 	}
 }
 

@@ -17,6 +17,7 @@ type subscriptionRow struct {
 	ID, OrderID            int64
 	Status, Next           string
 	Legacy, CancelAtEnd    bool
+	TestMode, OrderLegacy  bool
 	SyncStatus, SyncResult string
 	SyncAttempts           int
 }

@@ -141,8 +141,8 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			"SELECT p.id,p.slug,p.name,p.image,p.currency,p.amount,p.one_time,p.active,EXISTS(SELECT 1 FROM plans ps WHERE ps.product_id=p.id AND ps.active),coalesce(cs.status,'never'),coalesce(cs.attempts,0),coalesce(cs.last_result,''),coalesce(cs.version,0),cs.last_synced_at",
 		},
 		"subscriptions": {
-			"FROM subscriptions s LEFT JOIN subscription_syncs ss ON ss.subscription_id=s.id WHERE ($1='' OR s.id::text=$1 OR s.initial_order_id::text=$1 OR s.status=$1 OR 'subscription:'||s.id::text=$1)",
-			"SELECT s.id,coalesce(s.initial_order_id,0),s.status,coalesce(to_char(s.next_payment AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'),'—'),s.legacy,s.cancel_at_period_end,coalesce(ss.status,'never'),coalesce(ss.attempts,0),coalesce(ss.last_result,'')",
+			"FROM subscriptions s LEFT JOIN subscription_syncs ss ON ss.subscription_id=s.id LEFT JOIN orders initial ON initial.id=s.initial_order_id WHERE ($1='' OR s.id::text=$1 OR s.initial_order_id::text=$1 OR s.status=$1 OR 'subscription:'||s.id::text=$1)",
+			"SELECT s.id,coalesce(s.initial_order_id,0),s.status,coalesce(to_char(s.next_payment AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'),'—'),s.legacy,s.cancel_at_period_end,coalesce(ss.status,'never'),coalesce(ss.attempts,0),coalesce(ss.last_result,''),coalesce(initial.test_mode,false),coalesce(initial.legacy,false)",
 		},
 		"deliveries": {
 			"FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE ($1='' OR d.order_id::text=$1 OR d.status=$1 OR d.destination=$1)",
@@ -217,7 +217,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 			orders = append(orders, o)
 		case "subscriptions":
 			var s subscriptionRow
-			err = rows.Scan(&s.ID, &s.OrderID, &s.Status, &s.Next, &s.Legacy, &s.CancelAtEnd, &s.SyncStatus, &s.SyncAttempts, &s.SyncResult)
+			err = rows.Scan(&s.ID, &s.OrderID, &s.Status, &s.Next, &s.Legacy, &s.CancelAtEnd, &s.SyncStatus, &s.SyncAttempts, &s.SyncResult, &s.TestMode, &s.OrderLegacy)
 			subs = append(subs, s)
 		case "deliveries":
 			var d deliveryRow

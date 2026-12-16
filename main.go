@@ -255,6 +255,7 @@ func main() {
 	mux.HandleFunc("POST "+a.prefix+"/admin/refund", a.admin(a.requestRefund))
 	mux.HandleFunc("POST "+a.prefix+"/admin/refund/retry", a.admin(a.retryRefundSync))
 	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/retry", a.admin(a.retrySubscriptionSync))
+	mux.HandleFunc("POST "+a.prefix+"/admin/subscription/delete", a.admin(a.deleteSandboxSubscription))
 	mux.HandleFunc("POST "+a.prefix+"/admin/cancel", a.admin(a.withStripe("cancel", (*app).cancelSubscription)))
 	if os.Getenv("GOPAY_DELIVERY_WORKER") == "1" {
 		go a.runPaymentAPIDeliveries()

@@ -199,6 +199,8 @@ tbody tr:hover { background:#f7faff; }
 .product-slug:empty { display:none; }
 .product-slug { color:#445979; font-size:12px; }
 .row-actions .button, td .button { min-height:34px; padding:6px 10px; font-size:12px; }
+.row-actions .button.danger { background:#fff1f0; border-color:#ffd1cc; color:#b42318; }
+.row-actions .button.danger:hover { background:#ffe3df; border-color:#f6b8ae; }
 .row-actions [data-product-links], .row-actions [data-api-credentials] { background:var(--tint); border-color:#d7e5ff; color:#1e58cc; }
 .row-actions [data-product-links]:hover, .row-actions [data-api-credentials]:hover { background:#dae8ff; }
 .result-detail { margin-top:5px; color:var(--accent); font-size:12px; white-space:normal; }
